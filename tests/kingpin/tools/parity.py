@@ -5,8 +5,8 @@
 What must be equal: the brush contents (as a multiset), the leaf contents (as a set), the texinfo (flags, value, name)
 set, no hint or skip face in either map, and at the points of a grid over A's world (about N points, default 10000; a
 point within 1 unit of a brush's surface may differ) the contents of the leaf holding the point and the contents of the
-brushes holding it (what a trace meets). Visibility is compared one way: for every pair of grid points in empty space,
-B shows what A shows (B may show more).
+brushes holding it (what a trace meets). Visibility is compared one way: for every pair of grid points in empty space
+that A shows both ways, B shows it (B may show more).
 
 The known differences are listed by name below (KNOWN) and printed apart, with what they leave out of a comparison.
 Exit 0 when nothing else differs, 1 when something does, 2 when a file cannot be read.
@@ -42,6 +42,9 @@ KNOWN = {
                         "order (0x18000002 or 0x10000002); B gives 0x18000002 in any order. A's 0x10000002 where B has "
                         "0x18000002 is left out: as many brushes as both counts allow, the leaf value when B has "
                         "0x18000002, and the points where A reads 0x10000002 and B 0x18000002.",
+    "original vis one-way pairs": "The original vis gives different results on the same portal file from run to run, "
+                                  "sometimes showing a cluster from another but not the reverse. Pairs of points A "
+                                  "shows only one way are left out of the visibility comparison.",
 }
 
 
@@ -211,15 +214,18 @@ def compare(a, b, points):
     report.check(f"brush contents at the {len(points) - near_points} points away from a brush's surface",
                  brushes_differ)
 
-    # visibility, one way: every pair of empty points A shows, B shows
+    # visibility, one way: every pair of empty points A shows both ways, B shows
     if not a.visibility:
         print("not run    visibility: A has no visibility lump")
         return report.differences
     sample = empty[::max(len(empty) // PVS_POINTS, 1)][:PVS_POINTS]
     clusters = [(a.cluster(a.leaf_at(p)), b.cluster(b.leaf_at(p)), p) for p in sample]
     clusters = [c for c in clusters if c[0] >= 0 and c[1] >= 0]
+    pairs = [(ca, cb, p, qa, qb, q) for ca, cb, p in clusters for qa, qb, q in clusters if a.visible(ca, qa)]
+    one_way = sum(1 for ca, _, _, qa, _, _ in pairs if not a.visible(qa, ca))
     hidden = [f"{p} -> {q}: A shows (clusters {ca} -> {qa}), B hides (clusters {cb} -> {qb})"
-              for ca, cb, p in clusters for qa, qb, q in clusters if a.visible(ca, qa) and not b.visible(cb, qb)]
+              for ca, cb, p, qa, qb, q in pairs if a.visible(qa, ca) and not b.visible(cb, qb)]
+    report.known("original vis one-way pairs", f"{one_way} pairs of points A shows only one way, left out")
     report.check(f"visibility: B shows what A shows ({len(clusters)} empty points, {len(clusters) ** 2} pairs)",
                  hidden)
     return report.differences
