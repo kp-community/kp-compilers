@@ -1,0 +1,13 @@
+# Kingpin build pins, one set(NAME "value") per line: scripts read this file with a regular expression.
+set(KPC_UPSTREAM_COMMIT "36eec1da2a194467e6baac2f444c2dd04b57d266")
+set(KPC_ENGINE_COMMIT "06c7026fcf3117ab8aa4497bb140d792b9ba45eb")
+set(KPC_EMBREE_VERSION "4.4.0")
+set(KPC_EMBREE_URL_WIN64 "https://github.com/RenderKit/embree/releases/download/v4.4.0/embree-4.4.0.x64.windows.zip")
+set(KPC_EMBREE_SHA256_WIN64 "d951e5e6bd295c54cdd66be9cdb44a4e8c42fb38a99f94f79305e48765fc3454")
+set(KPC_EMBREE_URL_LINUX "https://github.com/RenderKit/embree/releases/download/v4.4.0/embree-4.4.0.x86_64.linux.tar.gz")
+set(KPC_EMBREE_SHA256_LINUX "cb3d4402537fc9165c76c3316b8953dcfea523cd1eaf588e2de7639864ee3c57")
+set(KPC_TBB_VERSION "2021.11.0")
+set(KPC_TBB_URL_WIN64 "https://github.com/uxlfoundation/oneTBB/releases/download/v2021.11.0/oneapi-tbb-2021.11.0-win.zip")
+set(KPC_TBB_SHA256_WIN64 "02f0e93600fba69bb1c00e5dd3f66ae58f56e5410342f6155455a95ba373b1b6")
+set(KPC_TBB_URL_LINUX "https://github.com/uxlfoundation/oneTBB/releases/download/v2021.11.0/oneapi-tbb-2021.11.0-lin.tgz")
+set(KPC_TBB_SHA256_LINUX "95659f4d7b1711c41ffa190561d4e5b6841efc8091549661c7a2e6207e0fa79b")

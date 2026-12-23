@@ -1,0 +1,70 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_PREFIX_PATH": "$env{KPC_DEPS}/embree;$env{KPC_DEPS}/tbb",
+                "ENABLE_LIGHTPREVIEW": "OFF",
+                "DISABLE_DOCS": "ON"
+            }
+        },
+        {
+            "name": "win64-release",
+            "displayName": "Windows x64, MSVC, Release",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "cl",
+                "CMAKE_CXX_COMPILER": "cl",
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "win64-dev",
+            "displayName": "Windows x64, MSVC, RelWithDebInfo (no link-time optimisation)",
+            "inherits": "win64-release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+            }
+        },
+        {
+            "name": "linux-gcc",
+            "displayName": "Linux, gcc, Release",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "gcc",
+                "CMAKE_CXX_COMPILER": "g++",
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "linux-clang",
+            "displayName": "Linux, clang, Release",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "linux-asan",
+            "displayName": "Linux, gcc, RelWithDebInfo with AddressSanitizer",
+            "inherits": "linux-gcc",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "ERICWTOOLS_ASAN": "YES"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "win64-release", "configurePreset": "win64-release" },
+        { "name": "win64-dev", "configurePreset": "win64-dev" },
+        { "name": "linux-gcc", "configurePreset": "linux-gcc" },
+        { "name": "linux-clang", "configurePreset": "linux-clang" },
+        { "name": "linux-asan", "configurePreset": "linux-asan" }
+    ]
+}
