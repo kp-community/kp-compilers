@@ -70,6 +70,13 @@ TEST_F(kingpinEngine, facts)
     const auto qfiles = engine_defines(engine / "qcommon" / "qfiles.h");
     EXPECT_EQ(qfiles.at("BSPVERSION"), uint64_t(bspver_kp.version.value()));
     EXPECT_EQ(qfiles.at("HEADER_LUMPS"), bspver_kp.lumps.size());
+    // a leaf's cluster is signed 16-bit in IBSP, so an IBSP map holds at most 32768 clusters
+    const std::string qfiles_text = engine_text(engine / "qcommon" / "qfiles.h");
+    const size_t dleaf_end = qfiles_text.find("} dleaf_t;");
+    ASSERT_NE(dleaf_end, std::string::npos);
+    const size_t dleaf = qfiles_text.rfind("typedef struct", dleaf_end);
+    ASSERT_NE(dleaf, std::string::npos);
+    EXPECT_TRUE(std::regex_search(qfiles_text.substr(dleaf, dleaf_end - dleaf), std::regex(R"(\bshort\s+cluster;)")));
     std::map<std::string, uint64_t> engine_limits;
     for (const auto &[name, value] : qfiles) {
         if (name.starts_with("MAX_MAP_")) {
@@ -134,4 +141,106 @@ TEST_F(kingpinEngine, facts)
     const std::string qcommon = engine_text(engine / "qcommon" / "qcommon.h");
     ASSERT_TRUE(std::regex_search(qcommon, m, std::regex(R"(#define\s+BASEDIRNAME\s+"([^"]*)\")")));
     EXPECT_EQ(m[1], gamedef_kingpin.default_base_dir);
+}
+
+// why the tests of the QBSP layout cannot run on the engine folder dir, empty when its loaders read both layouts
+// (qcommon/bsplump.c)
+static std::string qbsp_engine_missing(const char *dir)
+{
+    if (!dir) {
+        return "KP_ENGINE_DIR is not set";
+    }
+    if (!fs::exists(fs::path(dir) / "qcommon" / "bsplump.c")) {
+        return "the engine at KP_ENGINE_DIR has no qcommon/bsplump.c";
+    }
+    return {};
+}
+
+TEST_F(kingpinEngine, openLevel)
+{
+    const char *dir = std::getenv("KP_ENGINE_DIR");
+    if (const std::string missing = qbsp_engine_missing(dir); !missing.empty()) {
+        GTEST_SKIP() << missing;
+    }
+    const fs::path engine(dir);
+    const auto qfiles = engine_defines(engine / "qcommon" / "qfiles.h");
+    const std::string bsplump = engine_text(engine / "qcommon" / "bsplump.c");
+
+    // the engine's test for a map Kingpin 1.21 loads (original_limit): its lumps with a finite limit are the
+    // compiler's, and no compiler limit is above the engine's
+    const size_t table = bsplump.find("original_limit[HEADER_LUMPS]");
+    ASSERT_NE(table, std::string::npos);
+    const std::string body = bsplump.substr(table, bsplump.find("};", table) - table);
+    std::map<int, uint64_t> engine_limits;
+    const std::regex entry(R"(\[LUMP_(\w+)\]\s*=\s*(MAX_MAP_\w+|INT_MAX)(\s*-\s*1)?\s*(,|$))");
+    for (auto it = std::sregex_iterator(body.begin(), body.end(), entry); it != std::sregex_iterator(); ++it) {
+        const auto &m = *it;
+        if (m[2] != "INT_MAX") {
+            engine_limits[int(qfiles.at("LUMP_" + m[1].str()))] = qfiles.at(m[2]) - (m[3].matched ? 1 : 0);
+        }
+    }
+    std::map<int, uint64_t> compiler_limits;
+    for (const kingpin::ibsp_limit_t &limit : kingpin::ibsp_limits()) {
+        compiler_limits[limit.lump] = limit.limit;
+    }
+    ASSERT_EQ(compiler_limits.size(), engine_limits.size());
+    for (const auto &[lump, limit] : compiler_limits) {
+        ASSERT_TRUE(engine_limits.contains(lump)) << lump;
+        EXPECT_LE(limit, engine_limits.at(lump)) << lump;
+    }
+
+    // BSP_Leaf reads the cluster as signed 16-bit in IBSP and 32-bit in QBSP
+    EXPECT_NE(bsplump.find("out->cluster = BSP_Short (in + offsetof (dleaf_t, cluster));"), std::string::npos);
+    EXPECT_NE(bsplump.find("out->cluster = BSP_Int (in + offsetof (dqleaf_t, cluster));"), std::string::npos);
+}
+
+TEST_F(kingpinEngine, qbspLayout)
+{
+    const char *dir = std::getenv("KP_ENGINE_DIR");
+    if (const std::string missing = qbsp_engine_missing(dir); !missing.empty()) {
+        GTEST_SKIP() << missing;
+    }
+    const fs::path engine(dir);
+    const auto qfiles = engine_defines(engine / "qcommon" / "qfiles.h");
+    const std::string bsplump = engine_text(engine / "qcommon" / "bsplump.c");
+
+    std::smatch m;
+    ASSERT_TRUE(std::regex_search(
+        bsplump, m, std::regex(R"(#define\s+QBSPHEADER\s+\(\('(\w)'<<24\)\+\('(\w)'<<16\)\+\('(\w)'<<8\)\+'(\w)'\))")));
+    EXPECT_EQ((m[1].str()[0] << 24) + (m[2].str()[0] << 16) + (m[3].str()[0] << 8) + m[4].str()[0], Q2_QBISMIDENT);
+
+    // record_size: the record of each lump in each layout
+    const auto block = [&](const std::string &layout) {
+        std::map<int, std::string> records;
+        const size_t begin = bsplump.find("[" + layout + "] =");
+        if (begin == std::string::npos) {
+            return records;
+        }
+        const std::string text = bsplump.substr(begin, bsplump.find('}', begin) - begin);
+        const std::regex entry(R"(\[LUMP_(\w+)\]\s*=\s*([^,\]]+?)\s*(,|$))");
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), entry); it != std::sregex_iterator(); ++it) {
+            records[int(qfiles.at("LUMP_" + (*it)[1].str()))] = (*it)[2];
+        }
+        return records;
+    };
+    const auto ibsp = block("BSP_IBSP"), qbsp = block("BSP_QBSP");
+    ASSERT_EQ(ibsp.size(), bspver_kp.lumps.size());
+    ASSERT_EQ(qbsp.size(), bspver_kp_qbsp.lumps.size());
+
+    // the records QBSP widens are the ones whose size differs between the compiler's two tables
+    std::map<int, std::string> widened;
+    for (const auto &[lump, record] : qbsp) {
+        if (const auto it = ibsp.find(lump); it == ibsp.end() || it->second != record) {
+            widened[lump] = record;
+        }
+    }
+    const std::map<int, std::string> expected{{Q2_LUMP_NODES, "sizeof(dqnode_t)"}, {Q2_LUMP_FACES, "sizeof(dqface_t)"},
+        {Q2_LUMP_LEAFS, "sizeof(dqleaf_t)"}, {Q2_LUMP_LEAFFACES, "sizeof(unsigned int)"},
+        {Q2_LUMP_LEAFBRUSHES, "sizeof(unsigned int)"}, {Q2_LUMP_EDGES, "sizeof(dqedge_t)"},
+        {Q2_LUMP_BRUSHSIDES, "sizeof(dqbrushside_t)"}};
+    EXPECT_EQ(widened, expected);
+    for (size_t lump = 0; lump < bspver_kp.lumps.size(); lump++) {
+        const bool differs = bspver_kp.lumps.begin()[lump].size != bspver_kp_qbsp.lumps.begin()[lump].size;
+        EXPECT_EQ(differs, widened.contains(int(lump))) << bspver_kp.lumps.begin()[lump].name;
+    }
 }
