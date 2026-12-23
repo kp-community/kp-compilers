@@ -385,4 +385,10 @@ void light_entity(const mbsp_t *bsp, light_t &light)
         check_sun(bsp);
     }
 }
+
+bool parses_escapes(const mbsp_t *bsp)
+{
+    // the original light leaves the entity text unchanged (observed from the original tools' output)
+    return bsp->loadversion->game != &gamedef_kingpin;
+}
 } // namespace kingpin

@@ -41,6 +41,9 @@ void light_defaults(const mbsp_t *bsp);
 void check_sun(const mbsp_t *bsp);
 // LoadEntities, after a light's own keys: ArghRad's meanings of its keys. Nothing for other games.
 void light_entity(const mbsp_t *bsp, light_t &light);
+// whether LoadEntities' escape pass rewrites the entity values: not for Kingpin, whose light writes them back as read
+// (a path's \b stays); for other games, yes
+bool parses_escapes(const mbsp_t *bsp);
 // the surface flag whose faces the trace alpha-tests: Kingpin's SURF_ALPHA, Quake II's ALPHATEST for other games
 int32_t alphatest_flag(const mbsp_t *bsp);
 // whether a sky face lets the sun through only with LIGHT and a nonzero value: always for Kingpin, else

@@ -359,9 +359,9 @@ TEST_F(kingpinLightKeys, entityLumpKeys)
     }
 }
 
-// a path written with backslashes should keep its \b, as the original light keeps it; upstream's escape pass turns the
-// text after it into high-bit text in the lump it writes: off until that is fixed
-TEST_F(kingpinLightKeys, DISABLED_entityLumpBackslash)
+// a path written with backslashes keeps its \b, as the original light keeps it (upstream's escape pass would turn
+// the text after it into high-bit text in the lump it writes)
+TEST_F(kingpinLightKeys, entityLumpBackslash)
 {
     const std::string noise = "{\n\"classname\" \"info_null\"\n\"origin\" \"64 64 64\"\n\"noise\" \"sound\\bell.wav\"\n}\n";
     const fs::path path = KingpinTestDir() / "backslash.map";

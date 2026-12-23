@@ -984,7 +984,7 @@ void LoadEntities(const settings::worldspawn_keys &cfg, const mbsp_t *bsp)
 
         // parse escape sequences
         for (auto &epair : entdict) {
-            epair.second = ParseEscapeSequences(epair.second);
+            epair.second = kingpin::parses_escapes(bsp) ? ParseEscapeSequences(epair.second) : epair.second;
         }
     }
 
