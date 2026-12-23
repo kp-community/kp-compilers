@@ -38,6 +38,7 @@
 #include <common/log.hh>
 #include <common/parser.hh>
 #include <common/fs.hh>
+#include <common/gamedef_kingpin.hh>
 #include <common/imglib.hh>
 #include <common/qvec.hh>
 #include <common/ostream.hh>
@@ -862,7 +863,9 @@ static void ParseTextureDef(const mapentity_t &entity, const mapfile::brush_side
             extinfo.info = extended_texinfo_t{};
         }
 
-        if (extinfo.info->contents_native & Q2_CONTENTS_TRANSLUCENT) {
+        // Kingpin keeps TRANSLUCENT, SKY|NODRAW, mixed and MONSTER contents (observed from the original tools' output)
+        const bool kp = qbsp_options.target_game == &gamedef_kingpin;
+        if (!kp && (extinfo.info->contents_native & Q2_CONTENTS_TRANSLUCENT)) {
             // remove TRANSLUCENT; it's only meant to be set by the compiler
             extinfo.info->contents_native &= ~Q2_CONTENTS_TRANSLUCENT;
 
@@ -879,7 +882,7 @@ static void ParseTextureDef(const mapentity_t &entity, const mapfile::brush_side
         }
 
         // This fixes a bug in some old maps.
-        if ((extinfo.info->flags.native_q2 & (Q2_SURF_SKY | Q2_SURF_NODRAW)) == (Q2_SURF_SKY | Q2_SURF_NODRAW)) {
+        if (!kp && (extinfo.info->flags.native_q2 & (Q2_SURF_SKY | Q2_SURF_NODRAW)) == (Q2_SURF_SKY | Q2_SURF_NODRAW)) {
             extinfo.info->flags.set_nodraw(false);
 
             if (qbsp_options.verbose.value()) {
@@ -890,7 +893,7 @@ static void ParseTextureDef(const mapentity_t &entity, const mapfile::brush_side
         }
 
         // Mixing visible contents on the input brush is illegal
-        {
+        if (!kp) {
             const int32_t visible_contents = extinfo.info->contents_native & Q2_ALL_VISIBLE_CONTENTS;
 
             // TODO: Move to bspfile.hh API
@@ -906,7 +909,7 @@ static void ParseTextureDef(const mapentity_t &entity, const mapfile::brush_side
         }
 
         // Other Q2 hard errors
-        if (extinfo.info->contents_native & (Q2_CONTENTS_MONSTER | Q2_CONTENTS_DEADMONSTER)) {
+        if (!kp && (extinfo.info->contents_native & (Q2_CONTENTS_MONSTER | Q2_CONTENTS_DEADMONSTER))) {
             FError("{}: Illegal contents: {}", mapface.line,
                 qbsp_options.target_game->create_contents_from_native(extinfo.info->contents_native).to_string());
         }
@@ -1462,6 +1465,14 @@ static contentflags_t Brush_GetContents(const mapentity_t &entity, const mapbrus
             break;
         }
     }
+    // Kingpin: SURF_ALPHA, TRANS33, TRANS66 and surface 0x2000 on any face decide the brush's contents
+    if (qbsp_options.target_game == &gamedef_kingpin) {
+        int32_t any_face_flags = 0;
+        for (auto &mapface : mapbrush.faces) {
+            any_face_flags |= mapface.get_texinfo().flags.native_q2;
+        }
+        base_contents = kingpin::brush_contents(any_face_flags, base_contents);
+    }
 
     // extended flags
     if (entity.epairs.has("_mirrorinside")) {
@@ -1671,7 +1682,8 @@ static mapbrush_t ParseBrush(const mapfile::brush_t &in, mapentity_t &entity, te
         bool all_hintskip = std::ranges::all_of(brush.faces, [](const mapface_t &face) -> bool {
             return face.get_texinfo().flags.is_hintskip();
         });
-        if (all_hintskip) {
+        // Kingpin: an all-skip world brush has no contents (observed from the original tools' output)
+        if (all_hintskip && !(qbsp_options.target_game == &gamedef_kingpin && map.is_world_entity(entity))) {
             logging::print("WARNING: brush has all faces marked 'skip' at {}, which is invalid; ignoring this\n", brush.line);
             for (mapface_t &face : brush.faces) {
                 auto copy = face.get_texinfo();

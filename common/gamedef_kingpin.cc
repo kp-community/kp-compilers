@@ -20,8 +20,12 @@
 #include <common/gamedef_kingpin.hh>
 
 #include <common/bspfile_q2.hh>
+#include <common/cmdlib.hh>
 #include <common/log.hh>
 
+#include <array>
+#include <cstdint>
+#include <fstream>
 #include <iterator>
 
 // Quake II's game definition, reached when called (it lives in another file, so not while this one initialises)
@@ -43,30 +47,114 @@ gamedef_kingpin_t::gamedef_kingpin_t()
     max_entity_key = 256;
 }
 
+// The names of the surface and contents bits: the engine's (game/q_shared.h), the compiler's HINT and SKIP for surface
+// 0x100 and 0x200, and the decimal value of a bit the engine does not name
+static constexpr const char *surface_names[] = {"LIGHT", "SLICK", "SKY", "WARP", "TRANS33", "TRANS66", "FLOWING",
+    "NODRAW", "HINT", "SKIP", "SPECULAR", "DIFFUSE", "ALPHA", "8192", "REFLECT_WEAK", "REFLECT_STRONG", "65536",
+    "131072", "262144", "WATER", "CONCRETE", "FABRIC", "GRAVEL", "METAL", "METAL_L", "SNOW", "TILE", "WOOD",
+    "REFLECT_FAKE", "REFLECT_LIGHT", "1073741824", "2147483648"};
+static constexpr const char *contents_names[] = {"SOLID", "WINDOW", "AUX", "LAVA", "SLIME", "WATER", "MIST", "ALPHA",
+    "256", "512", "1024", "2048", "4096", "8192", "16384", "AREAPORTAL", "PLAYERCLIP", "MONSTERCLIP", "CURRENT_0",
+    "CURRENT_90", "CURRENT_180", "CURRENT_270", "CURRENT_UP", "CURRENT_DOWN", "ORIGIN", "MONSTER", "DEADMONSTER",
+    "DETAIL", "TRANSLUCENT", "LADDER", "1073741824", "2147483648"};
+
+// the bit named str (any case), or 0
+static int32_t bit_named(std::span<const char *const> names, std::string_view str)
+{
+    for (size_t i = 0; i < names.size(); i++) {
+        if (string_iequals(str, names[i])) {
+            return nth_bit(static_cast<int32_t>(i));
+        }
+    }
+    return 0;
+}
+
 int32_t gamedef_kingpin_t::surfflags_from_string(std::string_view str) const
 {
-    return quake2().surfflags_from_string(str);
+    return bit_named(surface_names, str);
 }
 
 int32_t gamedef_kingpin_t::contents_from_string(std::string_view str) const
 {
-    return quake2().contents_from_string(str);
+    return bit_named(contents_names, str);
 }
+
+// Contents bits 13 and 14 are Quake II's NO_WATERJUMP and PROJECTILECLIP, content types there; Kingpin gives them no
+// meaning, so they are kept as plain bits
+static constexpr int32_t native_contents_13 = nth_bit(13);
+static constexpr int32_t native_contents_14 = nth_bit(14);
 
 contentflags_t gamedef_kingpin_t::create_contents_from_native(int32_t native) const
 {
-    return quake2().create_contents_from_native(native);
+    contents_int_t flags =
+        quake2().create_contents_from_native(native & ~(native_contents_13 | native_contents_14)).flags;
+    if (native & native_contents_13) {
+        flags |= KP_CFLAG_CONTENTS_13;
+    }
+    if (native & native_contents_14) {
+        flags |= KP_CFLAG_CONTENTS_14;
+    }
+    return contentflags_t::make(flags);
 }
 
 int32_t gamedef_kingpin_t::contents_to_native(contentflags_t contents) const
 {
-    return quake2().contents_to_native(contents);
+    int32_t native = quake2().contents_to_native(
+        contentflags_t::make(contents.flags & ~(KP_CFLAG_CONTENTS_13 | KP_CFLAG_CONTENTS_14)));
+    if (contents.flags & KP_CFLAG_CONTENTS_13) {
+        native |= native_contents_13;
+    }
+    if (contents.flags & KP_CFLAG_CONTENTS_14) {
+        native |= native_contents_14;
+    }
+    return native;
+}
+
+// contents ALPHA | WINDOW: what SURF_ALPHA makes of a solid brush
+static constexpr contents_int_t alpha_window = EWT_CFLAG_Q2_UNUSED_7 | EWT_VISCONTENTS_WINDOW;
+
+// The contents of a brush of contents c with the surface flags flags (one face's, or those of all its faces), as
+// observed from the original tools' output: TRANS33 or TRANS66 make a solid brush WINDOW | TRANSLUCENT | DETAIL, and
+// otherwise SURF_ALPHA makes it ALPHA | WINDOW | TRANSLUCENT; with another content type TRANS33 and TRANS66 add
+// TRANSLUCENT | DETAIL and SURF_ALPHA adds TRANSLUCENT. A brush SURF_ALPHA has made a window still counts as solid,
+// so TRANS33 or TRANS66 on another face wins.
+static contents_int_t see_through(contents_int_t c, int32_t flags)
+{
+    const bool solid = (c & EWT_VISCONTENTS_SOLID) || (c & alpha_window) == alpha_window;
+    if (flags & (Q2_SURF_TRANS33 | Q2_SURF_TRANS66)) {
+        c |= EWT_CFLAG_TRANSLUCENT | EWT_CFLAG_DETAIL;
+        if (solid) {
+            c = (c & ~(EWT_VISCONTENTS_SOLID | EWT_CFLAG_Q2_UNUSED_7)) | EWT_VISCONTENTS_WINDOW;
+        }
+    } else if (flags & KP_SURF_ALPHA) {
+        c |= EWT_CFLAG_TRANSLUCENT;
+        if (solid) {
+            c = (c & ~EWT_VISCONTENTS_SOLID) | alpha_window;
+        }
+    }
+    return c;
 }
 
 contentflags_t gamedef_kingpin_t::face_get_contents(
     const std::string &texname, const surfflags_t &flags, contentflags_t contents, bool transwater) const
 {
-    return quake2().face_get_contents(texname, flags, contents, transwater);
+    // hint and skip faces have no contents
+    if (flags.native_q2 & (Q2_SURF_HINT | Q2_SURF_SKIP)) {
+        return contentflags_t::make(EWT_VISCONTENTS_EMPTY);
+    }
+
+    contents_int_t c = contents.flags;
+    // without a content type, solid
+    if (!contents.get_content_type()) {
+        c |= EWT_VISCONTENTS_SOLID;
+    }
+    c = see_through(c, flags.native_q2);
+    // the clip contents are detail, as in Quake II; MIST, AUX and TRANSLUCENT alone are not (observed from the
+    // original tools' output)
+    if (c & (EWT_INVISCONTENTS_PLAYERCLIP | EWT_INVISCONTENTS_MONSTERCLIP)) {
+        c |= EWT_CFLAG_DETAIL;
+    }
+    return contentflags_t::make(c);
 }
 
 bool gamedef_kingpin_t::surf_is_lightmapped(
@@ -95,9 +183,15 @@ bool gamedef_kingpin_t::surfflags_may_phong(const surfflags_t &a, const surfflag
     return quake2().surfflags_may_phong(a, b);
 }
 
+// A solid leaf is written as SOLID alone (observed from the original tools' output); brushes and other leafs as Quake
+// II writes them
 contentflags_t gamedef_kingpin_t::contents_remap_for_export(contentflags_t contents, remap_type_t type) const
 {
-    return quake2().contents_remap_for_export(contents, type);
+    contents = quake2().contents_remap_for_export(contents, type);
+    if (type == remap_type_t::leaf && (contents.flags & EWT_VISCONTENTS_SOLID)) {
+        return contentflags_t::make(EWT_VISCONTENTS_SOLID);
+    }
+    return contents;
 }
 
 std::span<const aabb3d> gamedef_kingpin_t::get_hull_sizes() const
@@ -178,7 +272,16 @@ const bspversion_t *read_version(const bspversion_t *version)
 
 contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base)
 {
-    return base;
+    // a brush of hint and skip faces has no contents
+    if (base.is_empty()) {
+        return base;
+    }
+    contents_int_t c = see_through(base.flags, any_face_flags);
+    // surface 0x2000 on any face adds contents bit 30, never a content type (observed from the original tools' output)
+    if (any_face_flags & KP_SURF_UNNAMED_13) {
+        c |= EWT_CFLAG_Q2_UNUSED_30;
+    }
+    return contentflags_t::make(c);
 }
 
 std::span<const ibsp_limit_t> ibsp_limits()
@@ -210,15 +313,122 @@ std::span<const ibsp_limit_t> ibsp_limits()
     return limits;
 }
 
-void check_ibsp_limits(const fs::path &bsp) { }
+// the header of an IBSP file: ident, version, then the offset and length of each lump
+static constexpr size_t ibsp_header_size = 8 + 8 * Q2_HEADER_LUMPS;
+
+struct ibsp_lump_t
+{
+    uint32_t offset, length;
+};
+
+// an IBSP 38 file, its header and every lump checked against its size
+struct ibsp_file_t
+{
+    std::vector<uint8_t> data;
+    std::array<ibsp_lump_t, Q2_HEADER_LUMPS> lumps;
+};
+
+static uint32_t read_u32(const std::vector<uint8_t> &data, size_t at)
+{
+    return data[at] | data[at + 1] << 8 | data[at + 2] << 16 | uint32_t(data[at + 3]) << 24;
+}
+
+static void write_u32(std::vector<uint8_t> &data, size_t at, uint32_t value)
+{
+    for (int i = 0; i < 4; i++) {
+        data[at + i] = uint8_t(value >> (8 * i));
+    }
+}
+
+// the name of IBSP lump i, e.g. "lump 5 (texinfos)"
+static std::string lump_name(size_t i)
+{
+    return fmt::format("lump {} ({})", i, bspver_kp.lumps.begin()[i].name);
+}
+
+static ibsp_file_t read_ibsp(const fs::path &bsp)
+{
+    std::ifstream f(bsp, std::ios_base::in | std::ios_base::binary);
+    if (!f) {
+        FError("cannot read {}", bsp);
+    }
+    ibsp_file_t file{{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()}, {}};
+    if (file.data.size() < ibsp_header_size) {
+        FError("{} is {} bytes, shorter than an IBSP header ({} bytes)", bsp, file.data.size(), ibsp_header_size);
+    }
+    if (read_u32(file.data, 0) != uint32_t(Q2_BSPIDENT) || read_u32(file.data, 4) != uint32_t(Q2_BSPVERSION)) {
+        FError("{} is not an IBSP version 38 file", bsp);
+    }
+    for (size_t i = 0; i < file.lumps.size(); i++) {
+        ibsp_lump_t &lump = file.lumps[i];
+        lump = {read_u32(file.data, 8 + 8 * i), read_u32(file.data, 12 + 8 * i)};
+        if (uint64_t(lump.offset) + lump.length > UINT32_MAX) {
+            FError("{}: {} wraps: offset {} plus length {} does not fit in 32 bits", bsp, lump_name(i), lump.offset,
+                lump.length);
+        }
+        if (lump.offset + lump.length > file.data.size()) {
+            FError("{}: {} lies outside the file: offset {}, length {}, file size {}", bsp, lump_name(i), lump.offset,
+                lump.length, file.data.size());
+        }
+    }
+    return file;
+}
+
+void check_ibsp_limits(const fs::path &bsp)
+{
+    const ibsp_file_t file = read_ibsp(bsp);
+    for (const ibsp_limit_t &limit : ibsp_limits()) {
+        const lumpspec_t &spec = bspver_kp.lumps.begin()[limit.lump];
+        const size_t count = file.lumps[limit.lump].length / spec.size;
+        if (count > limit.limit) {
+            logging::print("WARNING: {}: {} {}{}, more than the {} the engine loads: Kingpin will not load this map\n",
+                limit.name, count, spec.size == 1 ? "bytes of " : "", spec.name, limit.limit);
+        }
+    }
+}
 
 std::vector<img::extension_info_t> texture_extensions()
 {
-    return {std::begin(img::extension_list), std::end(img::extension_list)};
+    std::vector<img::extension_info_t> extensions;
+    for (const std::string_view suffix : {".tga", ".png", ".jpg"}) {
+        for (const img::extension_info_t &extension : img::extension_list) {
+            if (extension.suffix == suffix) {
+                extensions.push_back(extension);
+            }
+        }
+    }
+    return extensions;
 }
 
 void replace_entity_lump(const fs::path &bsp, const std::string &entities)
 {
-    FError("cannot replace the entity lump of {}", bsp);
+    const ibsp_file_t file = read_ibsp(bsp);
+
+    // the lumps in order, each 4-byte aligned, as upstream writes them; the entity text with its terminator
+    std::vector<uint8_t> out(ibsp_header_size);
+    write_u32(out, 0, Q2_BSPIDENT);
+    write_u32(out, 4, Q2_BSPVERSION);
+    for (size_t i = 0; i < file.lumps.size(); i++) {
+        const size_t offset = out.size();
+        if (i == Q2_LUMP_ENTITIES) {
+            out.insert(out.end(), entities.begin(), entities.end());
+            out.push_back(0);
+        } else {
+            const auto first = file.data.begin() + file.lumps[i].offset;
+            out.insert(out.end(), first, first + file.lumps[i].length);
+        }
+        if (out.size() > size_t(INT32_MAX)) {
+            FError("{} would be larger than an IBSP file can be", bsp);
+        }
+        write_u32(out, 8 + 8 * i, uint32_t(offset));
+        write_u32(out, 12 + 8 * i, uint32_t(out.size() - offset));
+        out.resize((out.size() + 3) & ~size_t(3), 0);
+    }
+
+    std::ofstream f(bsp, std::ios_base::out | std::ios_base::binary | std::ios_base::trunc);
+    f.write(reinterpret_cast<const char *>(out.data()), out.size());
+    if (!f) {
+        FError("cannot write {}", bsp);
+    }
 }
 } // namespace kingpin
