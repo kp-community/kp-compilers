@@ -47,8 +47,16 @@ The kpc programs put default arguments before the mapper's: `-q2bsp -basedir mai
 
 `kpc-bsp -onlyents` compiles the map into a folder beside the `.bsp` (`NAME-onlyents`, which must not exist) and
 replaces only the entity lump of the `.bsp`, keeping the other 18 lumps as they are. A map whose brush entities were
-added, removed or moved is refused with a message to compile it without `-onlyents`. Anything after the 19 lumps
-(upstream's BSPX lumps) is not kept.
+added, removed or moved is refused with a message to compile it without `-onlyents`. BSPX lumps after the 19 are kept.
+
+`kpc-light` sets Kingpin's lighting defaults: 2 x 2 supersampling (`-noextra` turns it off), 8 bounces (`-bounce N`),
+bounced light coloured by the textures, gentle dirt in corners (`-dirt 0` turns it off), surface lights in their
+texture's colour, Phong smoothing on faces tagged with a value and no LIGHT flag (`-nocurve` turns it off), and light
+clamped at 196 (`-maxlight N`). `-classic` turns off dirt, bounce colour, bounce from switchable lights and
+supersampling (unless `-extra` is given), and makes surface lights white. ArghRad's options are accepted by their names;
+one with no effect in `kpc-light` is reported once. Light and worldspawn keys are case-sensitive: a mis-cased key (such
+as `_FADE`) is ignored with a warning. After `kpc-bsp -onlyents`, run `kpc-light -onlyents` to put the switchable
+lights' styles back into the entity lump.
 
 ## Building and testing
 
