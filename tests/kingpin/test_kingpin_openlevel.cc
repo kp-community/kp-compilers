@@ -217,10 +217,27 @@ TEST_F(kingpinOpenLevel, settleIbspStop)
     EXPECT_EQ(KingpinLogCount("NOTICE"), 0);
 }
 
-// kpc-light: a lit IBSP file past the limits is rewritten as QBSP with the notice; with -ibsp it stops and stays IBSP
+// kp_rooms compiled, info_notnull entities appended until the entity text passes 0x40000 bytes, written as IBSP
+static fs::path write_big_entities()
+{
+    auto [bsp, data] = KingpinCompile("kp_rooms.map");
+    for (int i = 0; data.dentdata.size() <= 0x40000; i++) {
+        data.dentdata += fmt::format("{{\n\"classname\" \"info_notnull\"\n\"origin\" \"64 64 {}\"\n}}\n", i % 128);
+    }
+    bspdata_t bspdata;
+    bspdata.version = &bspver_generic;
+    bspdata.bsp = std::move(data);
+    EXPECT_TRUE(ConvertBSPFormat(&bspdata, &bspver_kp));
+    WriteBSPFile(bsp, &bspdata);
+    EXPECT_EQ(raw_lumps(bsp).first, uint32_t(Q2_BSPIDENT));
+    return bsp;
+}
+
+// kpc-light: a lit IBSP file whose entity text is past the limits is rewritten as QBSP with the notice; with -ibsp it
+// stops and stays IBSP
 TEST_F(kingpinOpenLevel, lightSettles)
 {
-    const fs::path bsp = write_big_visibility();
+    const fs::path bsp = write_big_entities();
     const std::vector<std::string> args{"-noverbose", "-path", KingpinMapsDir().string(), bsp.string()};
     std::vector<std::string> ibsp = args;
     ibsp.insert(ibsp.end() - 1, "-ibsp");
