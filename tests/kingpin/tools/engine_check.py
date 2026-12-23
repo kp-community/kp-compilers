@@ -4,10 +4,11 @@
 
 --engine-bin holds kploader (the renderer's map loader) and kpcmodel (the collision map), built from the engine's
 tests/loaders at the commit KPC_ENGINE_COMMIT names (cmake/kpc_pins.cmake). Every .bsp directly in --maps is one map;
-its name (the file name without .bsp) is letters, digits, _ and - only. The maps are laid out in --out as the engine's
-loader tests lay out their cases: OUT/game/main/maps/NAME.bsp, the manifest OUT/cases.txt with a map case for kploader
-and a ctrace case for kpcmodel, and beside each map the queries file NAME.queries: the collision map's counts, then
-CM_PointContents at every point of a GRID-unit grid over the world model's bounds and at the centre of every leaf.
+its name (the file name without .bsp) is letters, digits, _ and - only. --out is a new or empty folder, or one this
+tool wrote (which it empties first). The maps are laid out there as the engine's loader tests lay out their cases:
+OUT/game/main/maps/NAME.bsp, the manifest OUT/cases.txt with a map case for kploader and a ctrace case for kpcmodel,
+and beside each map the queries file NAME.queries: the collision map's counts, then CM_PointContents at every point of
+a GRID-unit grid over the world model's bounds and at the centre of every leaf.
 
 A map passes when both programs take it (verdict=ok), every count they report equals bspread's, the clusters and areas
 of the leaves are bspread's, and every point's contents equal bspread's point_contents. Prints one row per map and the
@@ -57,6 +58,14 @@ def program(bin_dir, name):
     return path
 
 
+def inside(path, folder):
+    """whether path is folder or inside it"""
+    try:
+        return os.path.commonpath([path, folder]) == folder
+    except ValueError:      # on another drive
+        return False
+
+
 def number(v):
     """a coordinate as a decimal the engine reads back as the same single-precision value"""
     return str(int(v)) if v == int(v) else repr(v)
@@ -64,14 +73,12 @@ def number(v):
 
 def grid_points(bsp, step):
     """the points of a step-unit grid over the world model's bounds, on multiples of step"""
-    world = bsp.record("models", 0, "world model")
-    axes = []
-    for lo, hi in zip(world.mins, world.maxs):
-        if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
-            raise bspread.BspError(f"{bsp.name}: world bounds {world.mins} {world.maxs}")
-        axes.append(range(math.floor(lo / step) * step, math.ceil(hi / step) * step + 1, step))
-    if len(axes[0]) * len(axes[1]) * len(axes[2]) > MAX_POINTS:
+    mins, maxs = bsp.world_bounds()
+    first = [math.floor(lo / step) for lo in mins]
+    counts = [math.ceil(hi / step) - f + 1 for f, hi in zip(first, maxs)]
+    if counts[0] * counts[1] * counts[2] > MAX_POINTS:
         raise bspread.BspError(f"{bsp.name}: more than {MAX_POINTS} grid points; give a larger --grid")
+    axes = [range(f * step, (f + n) * step, step) for f, n in zip(first, counts)]
     return [(x, y, z) for x in axes[0] for y in axes[1] for z in axes[2]]
 
 
@@ -133,7 +140,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--engine-bin", required=True, help="the folder holding kploader and kpcmodel")
     parser.add_argument("--maps", required=True, help="the folder whose .bsp files are checked")
-    parser.add_argument("--out", required=True, help="the cases folder to write (emptied first)")
+    parser.add_argument("--out", required=True, help="the cases folder: new, empty, or one this tool wrote")
     parser.add_argument("--grid", type=int, default=32, help="the grid step in units (default 32)")
     args = parser.parse_args()
     if args.grid < 1:
@@ -147,7 +154,12 @@ def main():
         if not NAME.match(name):
             stop(f"{name}.bsp: name a map with letters, digits, _ and - (at most 40)")
 
-    out = os.path.abspath(args.out)
+    # only a folder this tool wrote (it holds cases.txt) is emptied
+    out, maps = os.path.realpath(args.out), os.path.realpath(args.maps)
+    if inside(maps, out):
+        stop(f"--maps {args.maps} is --out or inside it")
+    if os.path.isdir(out) and os.listdir(out) and not os.path.isfile(os.path.join(out, "cases.txt")):
+        stop(f"--out {args.out} holds files and no cases.txt: give an empty or new folder")
     shutil.rmtree(out, ignore_errors=True)
     maps_dir = os.path.join(out, "game", "main", "maps")
     os.makedirs(maps_dir)

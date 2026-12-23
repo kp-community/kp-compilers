@@ -3,9 +3,10 @@
     python -I tests/kingpin/tools/parity.py A.bsp B.bsp [--points N]
 
 What must be equal: the brush contents (as a multiset), the leaf contents (as a set), the texinfo (flags, value, name)
-set, no hint or skip face in either map, and the contents at the points of a grid over A's world (about N points,
-default 10000; a point within 1 unit of a brush's surface may differ). Visibility is compared one way: for every pair of
-grid points in empty space, B shows what A shows (B may show more).
+set, no hint or skip face in either map, and at the points of a grid over A's world (about N points, default 10000; a
+point within 1 unit of a brush's surface may differ) the contents of the leaf holding the point and the contents of the
+brushes holding it (what a trace meets). Visibility is compared one way: for every pair of grid points in empty space,
+B shows what A shows (B may show more).
 
 The known differences are listed by name below (KNOWN) and printed apart, with what they leave out of a comparison.
 Exit 0 when nothing else differs, 1 when something does, 2 when a file cannot be read.
@@ -20,6 +21,7 @@ import bspread  # noqa: E402
 
 SURF_HINT_SKIP = 0x300
 CONTENTS_CLIP = 0x10000 | 0x20000       # CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP
+CLIP_LEAF = CONTENTS_CLIP | 0x8000000   # and CONTENTS_DETAIL: what a clip brush gives a leaf
 NEAR = 1.0                              # units from a brush's surface where point contents may differ
 PVS_POINTS = 256                        # empty points whose pairs are compared for visibility
 SHOWN = 10                              # differences printed for each comparison
@@ -30,6 +32,11 @@ KNOWN = {
                              "and those texinfos are left out of the brush-contents and texinfo comparisons.",
     "clip-side texinfo": "A writes the sides of clip brushes with texinfo -1; B keeps their texinfo. B's texinfos that "
                          "only clip brush sides use are left out of the texinfo comparison.",
+    "clip leaves": "A gives a whole leaf the contents of the clip brushes in it; B's leaves hold them only inside the "
+                   "brushes. A point whose leaf contents differ only in bits 0x8030000, where the brushes holding the "
+                   "point have equal contents in A and B, is left out of the point comparison (and counts as empty "
+                   "for visibility when B's leaf there is empty); leaf values with a clip bit are left out of the leaf "
+                   "comparison.",
 }
 
 
@@ -74,27 +81,41 @@ def multiset_problems(a, b, show):
 
 
 def brush_planes(bsp):
-    """each brush's planes as (normal, dist) facing out of it"""
-    return [[bsp.record("planes", s.planenum, "plane of brush side")[:2] for s in bsp.brush_sides(brush)]
-            for brush in bsp.brushes]
+    """each brush as (contents, its planes as (normal, dist) facing out of it)"""
+    return [(brush.contents, [bsp.record("planes", s.planenum, "plane of brush side")[:2]
+                              for s in bsp.brush_sides(brush)]) for brush in bsp.brushes]
+
+
+def distances(point, planes):
+    return [n[0] * point[0] + n[1] * point[1] + n[2] * point[2] - dist for n, dist in planes]
 
 
 def near_brush_surface(point, brushes):
     """whether point is within NEAR units of a brush's surface (inside the brush grown by NEAR, and within NEAR of
     one of its planes)"""
-    for planes in brushes:
-        d = [n[0] * point[0] + n[1] * point[1] + n[2] * point[2] - dist for n, dist in planes]
+    for _, planes in brushes:
+        d = distances(point, planes)
         if d and max(d) <= NEAR and any(abs(v) <= NEAR for v in d):
             return True
     return False
 
 
+def brush_contents_at(point, brushes):
+    """the contents of the brushes holding point (no side's plane in front of it), ORed"""
+    contents = 0
+    for c, planes in brushes:
+        d = distances(point, planes)
+        if d and max(d) <= 0:
+            contents |= c
+    return contents
+
+
 def grid(bsp, count):
     """about count points: the centres of equal cubes filling the world model's bounds"""
-    world = bsp.models[0]
-    size = [hi - lo for lo, hi in zip(world.mins, world.maxs)]
+    mins, maxs = bsp.world_bounds()
+    size = [hi - lo for lo, hi in zip(mins, maxs)]
     step = max((size[0] * size[1] * size[2] / count) ** (1 / 3), 1.0)
-    axes = [[lo + (i + 0.5) * step for i in range(max(int(s / step), 1))] for lo, s in zip(world.mins, size)]
+    axes = [[lo + (i + 0.5) * step for i in range(max(int(s / step), 1))] for lo, s in zip(mins, size)]
     return [(x, y, z) for x in axes[0] for y in axes[1] for z in axes[2]]
 
 
@@ -107,8 +128,12 @@ def compare(a, b, points):
     b_brushes = Counter(brush.contents for brush in b.brushes)
     report.check("brush contents (multiset)", multiset_problems(a_brushes, b_brushes, lambda c: f"0x{c:x}"))
 
+    # leaves: the values with a clip bit apart
     a_leaves = {leaf.contents for leaf in a.leafs}
     b_leaves = {leaf.contents for leaf in b.leafs}
+    clip_leaves = {c for c in a_leaves | b_leaves if c & CONTENTS_CLIP}
+    a_leaves -= clip_leaves
+    b_leaves -= clip_leaves
     report.check("leaf contents (set)", [f"only in {name}: {hex_set(values)}" for name, values in
                                          (("A", a_leaves - b_leaves), ("B", b_leaves - a_leaves)) if values])
 
@@ -140,20 +165,35 @@ def compare(a, b, points):
              for i, t in enumerate(bsp.texinfo_of(f.texinfo) for f in bsp.faces) if t and t.flags & SURF_HINT_SKIP]
     report.check("no hint or skip face", faces)
 
-    # the contents at the grid points
-    near = brush_planes(a) + brush_planes(b)
-    differ, tolerated, empty = [], 0, []
+    # the contents at the grid points: of the leaf holding each, and of the brushes holding it
+    a_brush_planes, b_brush_planes = brush_planes(a), brush_planes(b)
+    near = a_brush_planes + b_brush_planes
+    differ, brushes_differ, near_points, tolerated, clip_points, empty = [], [], 0, 0, 0, []
     for p in points:
-        ca, cb = a.point_contents(*p), b.point_contents(*p)
-        if ca != cb:
-            if near_brush_surface(p, near):
+        if near_brush_surface(p, near):
+            near_points += 1
+            if a.point_contents(*p) != b.point_contents(*p):
                 tolerated += 1
+            continue
+        ca, cb = a.point_contents(*p), b.point_contents(*p)
+        ba, bb = brush_contents_at(p, a_brush_planes), brush_contents_at(p, b_brush_planes)
+        if ba != bb:
+            brushes_differ.append(f"{p}: A 0x{ba:x}, B 0x{bb:x}")
+        if ca != cb:
+            if (ca ^ cb) & ~CLIP_LEAF == 0 and ba == bb:
+                clip_points += 1
+                if cb == 0:
+                    empty.append(p)
             else:
                 differ.append(f"{p}: A 0x{ca:x}, B 0x{cb:x}")
-        elif ca == 0 and not near_brush_surface(p, near):
+        elif ca == 0:
             empty.append(p)
+    report.known("clip leaves", f"{len(clip_leaves)} leaf values with a clip bit and {clip_points} points whose leaf "
+                 "contents differ only in the clip bits, left out")
     report.check(f"point contents at {len(points)} points ({tolerated} within {NEAR:g} unit of a brush differ, "
                  "allowed)", differ)
+    report.check(f"brush contents at the {len(points) - near_points} points away from a brush's surface",
+                 brushes_differ)
 
     # visibility, one way: every pair of empty points A shows, B shows
     if not a.visibility:

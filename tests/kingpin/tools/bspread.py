@@ -11,6 +11,7 @@ Python 3.10 or later, standard library only.
 """
 import hashlib
 import math
+import os
 import struct
 import sys
 from collections import namedtuple
@@ -20,6 +21,7 @@ VERSION = 38
 LUMPS = ("entities", "planes", "vertexes", "visibility", "nodes", "texinfo", "faces", "lighting", "leafs", "leaffaces",
          "leafbrushes", "edges", "surfedges", "models", "brushes", "brushsides", "pop", "areas", "areaportals")
 HEADER = struct.Struct("<4si" + "ii" * len(LUMPS))
+MAX_SIZE = 256 << 20    # bytes; a map the engine loads is far smaller
 
 Plane = namedtuple("Plane", "normal dist type")
 Node = namedtuple("Node", "planenum children mins maxs firstface numfaces")
@@ -112,6 +114,9 @@ class Bsp:
     def read(cls, path):
         try:
             with open(path, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                if size > MAX_SIZE:
+                    raise BspError(f"{path}: {size} bytes, more than the {MAX_SIZE} read")
                 data = f.read()
         except OSError as e:
             raise BspError(f"{path}: {e.strerror}") from None
@@ -133,6 +138,14 @@ class Bsp:
         if not 0 <= index < len(records):
             raise BspError(f"{self.name}: {what} {index} is outside the {len(records)} {lump}")
         return records[index]
+
+    def world_bounds(self):
+        """the world model's mins and maxs, refused when a value is not finite or a min is above its max"""
+        world = self.record("models", 0, "world model")
+        finite = all(math.isfinite(v) for v in world.mins + world.maxs)
+        if not finite or any(lo > hi for lo, hi in zip(world.mins, world.maxs)):
+            raise BspError(f"{self.name}: world bounds {world.mins} {world.maxs}")
+        return world.mins, world.maxs
 
     # ---- the tree ----
 
