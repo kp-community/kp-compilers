@@ -17,16 +17,89 @@
     See file, 'COPYING', for details.
 */
 
-// Kingpin 1.21's IBSP limits: a map over one is written, with one warning per limit it exceeds.
+// Kingpin 1.21's IBSP limits: a map over one is written as QBSP, with a notice naming each limit it exceeds; -ibsp
+// stops instead.
 
 #include "kingpin_test.hh"
 
+#include <common/bspfile_q2.hh>
 #include <common/entdata.h>
 #include <common/gamedef_kingpin.hh>
+#include <common/openlevel.hh>
+
+#include <gmock/gmock.h>
+
+#include <cstring>
 
 class kingpinLimits : public kingpin_test
 {
 };
+
+// the ident of a .bsp file
+static uint32_t file_ident(const fs::path &bsp)
+{
+    const std::vector<uint8_t> data = KingpinReadFile(bsp);
+    uint32_t ident = 0;
+    std::memcpy(&ident, data.data(), std::min<size_t>(data.size(), 4));
+    return ident;
+}
+
+// mbsp_t's records for lump, count of them as the IBSP file holds them (bytes for the entity text and the visibility)
+static void set_count(mbsp_t &bsp, int lump, size_t count)
+{
+    switch (lump) {
+        case Q2_LUMP_ENTITIES: bsp.dentdata.assign(count - 1, 'x'); return;
+        case Q2_LUMP_PLANES: bsp.dplanes.resize(count); return;
+        case Q2_LUMP_VERTEXES: bsp.dvertexes.resize(count); return;
+        case Q2_LUMP_VISIBILITY:
+            // one cluster: the cluster count and its two offsets, then the bits
+            bsp.dvis.resize(1);
+            bsp.dvis.bits.resize(count - 12);
+            return;
+        case Q2_LUMP_NODES: bsp.dnodes.resize(count); return;
+        case Q2_LUMP_TEXINFO: bsp.texinfo.resize(count); return;
+        case Q2_LUMP_FACES: bsp.dfaces.resize(count); return;
+        case Q2_LUMP_LEAFS: bsp.dleafs.resize(count); return;
+        case Q2_LUMP_LEAFFACES: bsp.dleaffaces.resize(count); return;
+        case Q2_LUMP_LEAFBRUSHES: bsp.dleafbrushes.resize(count); return;
+        case Q2_LUMP_EDGES: bsp.dedges.resize(count); return;
+        case Q2_LUMP_SURFEDGES: bsp.dsurfedges.resize(count); return;
+        case Q2_LUMP_MODELS: bsp.dmodels.resize(count); return;
+        case Q2_LUMP_BRUSHES: bsp.dbrushes.resize(count); return;
+        case Q2_LUMP_BRUSHSIDES: bsp.dbrushsides.resize(count); return;
+        case Q2_LUMP_AREAS: bsp.dareas.resize(count); return;
+        case Q2_LUMP_AREAPORTALS: bsp.dareaportals.resize(count); return;
+    }
+    FAIL() << "no records for lump " << lump;
+}
+
+// each row counts its own lump: exactly the limit is open, one more is one problem naming the row
+TEST_F(kingpinLimits, eachRow)
+{
+    for (const kingpin::ibsp_limit_t &limit : kingpin::ibsp_limits()) {
+        SCOPED_TRACE(limit.name);
+        mbsp_t bsp;
+        set_count(bsp, limit.lump, limit.limit);
+        EXPECT_THAT(kingpin::open_level_problems(bsp), testing::IsEmpty());
+        bsp = {};
+        set_count(bsp, limit.lump, limit.limit + 1);
+        const std::vector<std::string> problems = kingpin::open_level_problems(bsp);
+        ASSERT_EQ(problems.size(), 1);
+        EXPECT_THAT(problems[0], testing::StartsWith(fmt::format("{}: {} ", limit.name, limit.limit + 1)));
+        EXPECT_THAT(problems[0], testing::EndsWith(fmt::format("more than the {} Kingpin 1.21 loads", limit.limit)));
+    }
+}
+
+// the map in the test folder compiled with -ibsp stops, naming the limit, and leaves no .bsp
+static void expect_ibsp_stop(const std::string &name, const std::string &limit)
+{
+    const fs::path map = KingpinTestDir() / name;
+    const fs::path bsp = fs::path(map).replace_extension("bsp");
+    EXPECT_THAT([&] { KingpinRun({"-ibsp"}, map, bsp); },
+        testing::ThrowsMessage<std::exception>(
+            testing::AllOf(testing::HasSubstr("-ibsp asks for IBSP"), testing::HasSubstr(limit))));
+    EXPECT_FALSE(fs::exists(bsp));
+}
 
 TEST_F(kingpinLimits, table)
 {
@@ -87,22 +160,35 @@ TEST_F(kingpinLimits, entityLump)
     // grows by one byte per padding character
     const std::string keys = fmt::format("\"_a\" \"{0}\"\n\"_b\" \"{0}\"\n\"_c\" \"{0}\"\n", std::string(100, 'x'));
     int n = 0;
-    auto lump_size = [&](int count, size_t pad) {
+    auto compile = [&](int count, size_t pad) {
         const std::string text = KingpinRoomMap({},
             point_entities(count, keys) + point_entities(1, fmt::format("\"_pad\" \"{}\"\n", std::string(pad, 'y'))));
-        return KingpinRawLumps(compile_text(fmt::format("lump_{}.map", n++), text).bsp)[0].size();
+        return compile_text(fmt::format("lump_{}.map", n++), text).bsp;
+    };
+    // the entity lump's length in the header, the same place in IBSP and QBSP
+    auto lump_size = [](const fs::path &bsp) {
+        const std::vector<uint8_t> data = KingpinReadFile(bsp);
+        uint32_t length = 0;
+        std::memcpy(&length, data.data() + 12, 4);
+        return size_t(length);
     };
 
-    const size_t base = lump_size(600, 1);
+    const size_t base = lump_size(compile(600, 1));
     // two entities short of the size, as the compiled entities are a few bytes longer than the .map's
     const int count = 600 + int((0x40000 - base) / point_entities(1, keys).size()) - 2;
-    const size_t pad = 1 + 0x40000 - lump_size(count, 1);
+    const size_t pad = 1 + 0x40000 - lump_size(compile(count, 1));
     ASSERT_LT(pad, 2000);
     for (const size_t target : {size_t(0x40000), size_t(0x40001)}) {
         SCOPED_TRACE(target);
-        ASSERT_EQ(lump_size(count, pad + target - 0x40000), target);
+        const fs::path bsp = compile(count, pad + target - 0x40000);
+        ASSERT_EQ(lump_size(bsp), target);
+        EXPECT_EQ(file_ident(bsp), target > 0x40000 ? Q2_QBISMIDENT : Q2_BSPIDENT);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_ENTSTRING"), target > 0x40000 ? 1 : 0);
     }
+    EXPECT_EQ(KingpinLogCount(fmt::format(
+                  "  MAX_MAP_ENTSTRING: {} bytes of entities, more than the {} Kingpin 1.21 loads", 0x40001, 0x40000)),
+        1);
+    expect_ibsp_stop(fmt::format("lump_{}.map", n - 1), "MAX_MAP_ENTSTRING");
 }
 
 // rooms in a 16 x 16 grid of 64-unit cells, walls 8 thick, each room joined to the next by a doorway with a
@@ -185,14 +271,18 @@ TEST_F(kingpinLimits, areas)
         SCOPED_TRACE("256 area records");
         const auto [bsp, data] = compile_text("areas_256.map", room_chain(255));
         EXPECT_EQ(data.dareas.size(), 256);
+        EXPECT_EQ(file_ident(bsp), Q2_BSPIDENT);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
+        EXPECT_EQ(KingpinLogCount("NOTICE"), 0);
     }
     {
         SCOPED_TRACE("257 area records");
         const auto [bsp, data] = compile_text("areas_257.map", room_chain(256));
         EXPECT_EQ(data.dareas.size(), 257);
-        EXPECT_EQ(KingpinLogCount("MAX_MAP_AREAS"), 1);
+        EXPECT_EQ(file_ident(bsp), Q2_QBISMIDENT);
+        EXPECT_EQ(KingpinLogCount("  MAX_MAP_AREAS: 257 areas, more than the 256 Kingpin 1.21 loads"), 1);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 1);
+        expect_ibsp_stop("areas_257.map", "MAX_MAP_AREAS");
     }
 }
 
@@ -215,17 +305,21 @@ TEST_F(kingpinLimits, brushes)
         SCOPED_TRACE("8191 brushes");
         const auto [bsp, data] = compile_text("brushes_8191.map", KingpinRoomMap(cubes(8185)));
         EXPECT_EQ(data.dbrushes.size(), 8191);
+        EXPECT_EQ(file_ident(bsp), Q2_BSPIDENT);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
+        EXPECT_EQ(KingpinLogCount("NOTICE"), 0);
     }
     {
         SCOPED_TRACE("8192 brushes");
         const auto [bsp, data] = compile_text("brushes_8192.map", KingpinRoomMap(cubes(8186)));
         EXPECT_EQ(data.dbrushes.size(), 8192);
-        EXPECT_EQ(KingpinLogCount("MAX_MAP_BRUSHES"), 1);
+        EXPECT_EQ(file_ident(bsp), Q2_QBISMIDENT);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 1);
-        EXPECT_EQ(
-            KingpinLogCount("WARNING: MAX_MAP_BRUSHES: 8192 brushes, more than the 8191 the engine loads: Kingpin "
-                            "will not load this map"),
+        EXPECT_EQ(KingpinLogCount("NOTICE: "), 1);
+        EXPECT_EQ(KingpinLogCount("  MAX_MAP_BRUSHES: 8192 brushes, more than the 8191 Kingpin 1.21 loads"), 1);
+        EXPECT_EQ(KingpinLogCount("brushes_8192.bsp as QBSP: Community Kingpin loads it, Kingpin 1.21 does not. -ibsp "
+                                  "stops instead."),
             1);
+        expect_ibsp_stop("brushes_8192.map", "MAX_MAP_BRUSHES");
     }
 }

@@ -25,6 +25,7 @@
 #include <common/fs.hh>
 #include <common/gamedef_kingpin.hh>
 #include <common/log.hh>
+#include <common/openlevel.hh>
 #include <common/settings.hh>
 
 #include <algorithm>
@@ -86,8 +87,9 @@ static void check_models(const mbsp_t &compiled, const mbsp_t &existing, const f
 
 // -onlyents: the map is compiled into a folder beside the .bsp, for its entity text with every brush entity's model;
 // the entity lump is replaced in a copy of the .bsp, which checks the file, and the copy takes the .bsp's place once
-// the brush entities are known to be the same
-static void update_entity_lump()
+// the brush entities are known to be the same. The .bsp keeps its format (only a full compile chooses it): -ibsp on a
+// QBSP file, -qbsp on an IBSP file, and an IBSP file whose new entity text goes past Kingpin 1.21's limits are refused.
+static void update_entity_lump(bool ibsp, bool qbsp)
 {
     const fs::path bsp = fs::path(qbsp_options.bsp_path).replace_extension("bsp");
     if (!fs::is_regular_file(bsp)) {
@@ -111,6 +113,8 @@ static void update_entity_lump()
 
     qbsp_options.onlyents.set_value(false, settings::source::COMMANDLINE);
     qbsp_options.bsp_path = dir / bsp.filename();
+    // the entity text and the models are the same in either format; QBSP, which no limit stops
+    qbsp_options.target_version = &bspver_kp_qbsp;
     ProcessFile();
     const mbsp_t compiled = load_generic(qbsp_options.bsp_path);
 
@@ -118,8 +122,25 @@ static void update_entity_lump()
     const fs::path copy = qbsp_options.bsp_path;
     fs::copy_file(bsp, copy, fs::copy_options::overwrite_existing);
     kingpin::replace_entity_lump(copy, compiled.dentdata);
-    check_models(compiled, load_generic(bsp), bsp);
-    kingpin::check_ibsp_limits(copy);
+    const mbsp_t existing = load_generic(bsp);
+    check_models(compiled, existing, bsp);
+    if (existing.loadversion == &bspver_kp_qbsp && ibsp) {
+        FError("-ibsp asks for IBSP and {} is QBSP: compile the map without -onlyents", bsp);
+    }
+    if (existing.loadversion == &bspver_kp && qbsp) {
+        FError("-qbsp asks for QBSP and {} is IBSP: compile the map without -onlyents", bsp);
+    }
+    if (existing.loadversion == &bspver_kp) {
+        std::string problems;
+        for (const std::string &problem : kingpin::open_level_problems(load_generic(copy))) {
+            problems += fmt::format("  {}\n", problem);
+        }
+        if (!problems.empty()) {
+            FError("{} would go past Kingpin 1.21's limits:\n{}compile the map without -onlyents: it is then "
+                   "written as QBSP",
+                bsp, problems);
+        }
+    }
 
     // in one step: a stop before it leaves the .bsp as it was
     fs::rename(copy, bsp);
@@ -129,6 +150,14 @@ static void update_entity_lump()
 
 int kpc_qbsp_main(const std::vector<std::string> &args)
 {
+    // Kingpin's format switches, registered into upstream's settings on the first run; InitQBSP resets them
+    static const settings::setting_group kingpin_format{
+        "Kingpin map format", 0, settings::expected_source::commandline};
+    static settings::setting_bool ibsp{&qbsp_options, "ibsp", false, &kingpin_format,
+        "stop instead of writing QBSP when the map goes past Kingpin 1.21's limits; the same as -noallowupgrade"};
+    static settings::setting_bool qbsp{
+        &qbsp_options, "qbsp", false, &kingpin_format, "write QBSP even when the map fits Kingpin 1.21's limits"};
+
     std::vector<std::string> all = kingpin::default_args("kpc-bsp");
     all.insert(all.begin(), "kpc-bsp");
     all.insert(all.end(), args.begin(), args.end());
@@ -141,15 +170,22 @@ int kpc_qbsp_main(const std::vector<std::string> &args)
     // the game-dependent settings InitQBSP made are Quake II's, which Kingpin shares
     qbsp_options.target_version = &bspver_kp;
     qbsp_options.target_game = &gamedef_kingpin;
+    // IBSP while the map is open to Kingpin 1.21, else QBSP (WriteBSPFile decides) or, with -ibsp, a stop
+    if (ibsp.value() && qbsp.value()) {
+        FError("-ibsp and -qbsp ask for different formats");
+    }
+    if (ibsp.value()) {
+        qbsp_options.allow_upgrade.set_value(false, settings::source::COMMANDLINE);
+    }
+    if (qbsp.value()) {
+        qbsp_options.target_version = &bspver_kp_qbsp;
+    }
 
     auto start = I_FloatTime();
     if (qbsp_options.onlyents.value()) {
-        update_entity_lump();
+        update_entity_lump(ibsp.value(), qbsp.value());
     } else {
         ProcessFile();
-        if (qbsp_options.convertmapformat.value() == conversion_t::none) {
-            kingpin::check_ibsp_limits(qbsp_options.bsp_path);
-        }
     }
     auto end = I_FloatTime();
 

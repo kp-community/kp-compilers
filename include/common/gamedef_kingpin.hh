@@ -89,7 +89,7 @@ const bspversion_t *read_version(const bspversion_t *version);
 contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base);
 
 // Kingpin 1.21's IBSP limits: the engine's MAX_MAP_* (qcommon/qfiles.h), one entry per limit its loaders enforce.
-// kpc-bsp warns from it; the choice between IBSP and QBSP uses the same table.
+// The choice between IBSP and QBSP (common/openlevel.hh) uses it.
 struct ibsp_limit_t
 {
     const char *name; // the engine's macro name, e.g. "MAX_MAP_BRUSHES"
@@ -98,14 +98,14 @@ struct ibsp_limit_t
                   // included)
 };
 std::span<const ibsp_limit_t> ibsp_limits();
-// One loud warning per limit the written file exceeds (name, count, limit, "Kingpin will not load this map"); never
-// refuses.
-void check_ibsp_limits(const fs::path &bsp);
+// Refuses bsp unless it is an IBSP or QBSP 38 file whose header and every lump lie inside it (LoadBSPFile reads the
+// lumps without that check)
+void check_bsp_file(const fs::path &bsp);
 
 // Where load_texture looks for a texture, in order: .tga, .png, .jpg
 std::vector<img::extension_info_t> texture_extensions();
-// -onlyents: the entity lump of the IBSP 38 file bsp becomes entities (the text, without its terminator) and the other
-// 18 lumps are copied as bytes; the header and every lump are checked against the file's size first, and a file that
-// fails is refused
+// -onlyents: the entity lump of the IBSP or QBSP 38 file bsp becomes entities (the text, without its terminator) and
+// the other 18 lumps are copied as bytes, the file's ident kept; the header and every lump are checked against the
+// file's size first, and a file that fails is refused
 void replace_entity_lump(const fs::path &bsp, const std::string &entities);
 } // namespace kingpin

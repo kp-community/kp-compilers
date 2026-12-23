@@ -23,6 +23,7 @@
 #include <qbsp/map.hh>
 
 #include <common/log.hh>
+#include <common/openlevel.hh>
 #include <qbsp/qbsp.hh>
 
 #include <vector>
@@ -419,6 +420,11 @@ static void WriteBSPFile()
 
     const size_t num_faces = std::get<mbsp_t>(bspdata.bsp).dfaces.size();
 
+    extern const bspversion_t bspver_kp; // Kingpin: IBSP while open to Kingpin 1.21, else QBSP or a stop
+    if (qbsp_options.target_version == &bspver_kp) {
+        qbsp_options.target_version = kingpin::write_version(
+            std::get<mbsp_t>(bspdata.bsp), qbsp_options.bsp_path, qbsp_options.allow_upgrade.value());
+    }
     // convert to output format
     if (!ConvertBSPFormat(&bspdata, qbsp_options.target_version)) {
         const bspversion_t *extendedLimitsFormat = qbsp_options.target_version->extended_limits;
