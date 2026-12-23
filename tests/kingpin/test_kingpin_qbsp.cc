@@ -310,6 +310,33 @@ TEST_F(kingpinQbsp, subdivision240)
     }
 }
 
+// the engine's surface extents (bounds starting at 999999 and -99999, in floats) fit its 128 x 128 lightmap page
+// on every face, although one wall's texture offsets are -200000 and 1200000; an ordinary map gains no texinfo
+TEST_F(kingpinQbsp, farTextureOffsets)
+{
+    const auto [bsp, data] = KingpinCompile("kp_far_texture.map");
+
+    for (const mface_t &face : data.dfaces) {
+        const mtexinfo_t *texinfo = Face_Texinfo(&data, &face);
+        int luxels[2];
+        for (int axis = 0; axis < 2; axis++) {
+            float lo = 999999, hi = -99999;
+            for (int e = 0; e < face.numedges; e++) {
+                const float v = qv::dot(Face_PointAtIndex(&data, &face, e), texinfo->vecs.row(axis).xyz()) +
+                                texinfo->vecs.at(axis, 3);
+                lo = std::min(lo, v);
+                hi = std::max(hi, v);
+            }
+            luxels[axis] = int(std::ceil(hi / 16) - std::floor(lo / 16)) + 1;
+        }
+        EXPECT_LT(luxels[0], 128);
+        EXPECT_LE(luxels[1], 128);
+    }
+
+    const auto [rooms_bsp, rooms] = KingpinCompile("kp_rooms.map");
+    EXPECT_EQ(rooms.texinfo.size(), 27);
+}
+
 TEST_F(kingpinQbsp, entitiesKept)
 {
     const auto [bsp, data] = KingpinCompile("kp_rooms.map");
