@@ -119,7 +119,7 @@ struct pak_archive : archive_like
             if (!pakstream || file.offset > pak_size || file.size > pak_size - file.offset) {
                 throw std::runtime_error("File data outside the file");
             }
-            files[std::string(file.name.data(), strnlen(file.name.data(), file.name.size()))] =
+            files[std::string(file.name.begin(), std::ranges::find(file.name, '\0'))] =
                 std::make_tuple(file.offset, file.size);
         }
     }
