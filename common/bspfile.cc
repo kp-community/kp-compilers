@@ -1805,7 +1805,7 @@ void LoadBSPFile(fs::path &filename, bspdata_t *bspdata)
                 return;
             }
 
-            if (xlump.fileofs > file_data->size() || (xlump.fileofs + xlump.filelen) > file_data->size()) {
+            if (xlump.fileofs > file_data->size() || xlump.filelen > file_data->size() - xlump.fileofs) {
                 logging::print("WARNING: invalid BSPX lump at index {}\n", i);
                 return;
             }
