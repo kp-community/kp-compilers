@@ -117,7 +117,6 @@ TEST_F(kingpinLight, classic)
     EXPECT_FALSE(light_options.dirt.value());
     EXPECT_FLOAT_EQ(light_options.bouncecolorscale.value(), 0);
     EXPECT_FALSE(light_options.bouncestyled.value());
-    EXPECT_FLOAT_EQ(light_options.surflight_minlight_scale.value(), 0);
     EXPECT_FLOAT_EQ(light_options.maxlight.value(), 98);
 
     // the switch holds for one run only
@@ -132,10 +131,11 @@ TEST_F(kingpinLight, classicExtra)
     EXPECT_EQ(light_options.extra.value(), 2);
 }
 
-// a 64 x 64 surface light of value 10000 under the ceiling, with the given texture
-static std::string patch_room(const std::string &texture)
+// a 64 x 64 surface light of the given value under the ceiling, with the given texture
+static std::string patch_room(const std::string &texture, int value = 10000)
 {
-    return KingpinRoomMap(KingpinBox({224, 224, 248}, {288, 288, 256}, texture + " 0 0 0 1 1 0 1 10000"));
+    return KingpinRoomMap(
+        KingpinBox({224, 224, 248}, {288, 288, 256}, texture + " 0 0 0 1 1 0 1 " + std::to_string(value)));
 }
 
 // red over blue on the floor under the patch
@@ -143,6 +143,15 @@ static double floor_red_over_blue(const mbsp_t &bsp)
 {
     const qvec3d c = luxels_at(bsp, {256, 256, 0});
     return c[0] / std::max(c[2], 1.0);
+}
+
+// -classic: a surface light's own face gets no floor of its value
+TEST_F(kingpinLight, classicSurfaceLightNoFloor)
+{
+    const qvec3d patch{256, 256, 248}, down{0, 0, -1};
+    const std::string map = patch_room("kpc/light_warm", 300);
+    EXPECT_NEAR(luxels_at(light_text("patch.map", map).data, patch, down)[0], 196, 1);
+    EXPECT_LT(luxels_at(light_text("patch.map", map, {"-classic"}).data, patch, down)[0], 185);
 }
 
 TEST_F(kingpinLight, surfaceLightColour)
@@ -186,6 +195,15 @@ TEST_F(kingpinLight, maxlight)
 
 TEST_F(kingpinLight, ambientAdds)
 {
+    // an open floor luxel, with and without dirt
+    for (const std::vector<std::string> &args : {std::vector<std::string>{"-classic"}, std::vector<std::string>{}}) {
+        std::vector<std::string> ambient = args;
+        ambient.insert(ambient.end(), {"-ambienta", "30"});
+        const double plain = luxels_at(KingpinLight("kp_light_room.map", args).data, {256, 128, 0})[0];
+        const double added = luxels_at(KingpinLight("kp_light_room.map", ambient).data, {256, 128, 0})[0];
+        EXPECT_NEAR(added - plain, 30, 1) << (args.empty() ? "defaults" : "-classic");
+    }
+
     KingpinLight("kp_light_room.map", {"-ambienta", "64"});
     EXPECT_FLOAT_EQ(light_options.minlight.value(), 0.5);
     EXPECT_TRUE(light_options.addminlight.value());
@@ -215,7 +233,7 @@ TEST_F(kingpinLight, notedOptions)
     KingpinLight("kp_light_room.map", {"-nostopbleed", "-chopsky", "64", "-nostopbleed", "-nocolor", "-scale", "1.5"});
     EXPECT_EQ(KingpinLogCount("-nostopbleed has no effect in kpc-light"), 1);
     EXPECT_EQ(KingpinLogCount("WARNING: -nostopbleed"), 0);
-    EXPECT_EQ(KingpinLogCount("-chopsky has no effect in kpc-light"), 1);
+    EXPECT_EQ(KingpinLogCount("WARNING: -chopsky has no effect in kpc-light"), 1);
     EXPECT_EQ(KingpinLogCount("WARNING: -nocolor has no effect in kpc-light"), 1);
     EXPECT_EQ(KingpinLogCount("WARNING: -scale has no effect in kpc-light"), 1);
 }
@@ -224,6 +242,9 @@ TEST_F(kingpinLight, badNumber)
 {
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-chop", "big"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "1x"}), std::exception);
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "-10"}), std::exception);
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-ambient", "1e300"}), std::exception);
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-chop"}), std::exception);
 }
 
 // the room with two 128 x 128 slabs 160 up, each under a light, in the given face definitions (west, east); returns the
@@ -281,6 +302,12 @@ TEST_F(kingpinLight, sunNeedsLitSky)
     const double with = luxels_at(sky_room("sky100_sun.map", "kpc/sky 0 0 0 1 1 0 5 100", sun), {256, 256, 0})[0];
     EXPECT_GT(with, without + 20);
     EXPECT_EQ(KingpinLogCount(warning), 2);
+
+    // a sun from a light entity, once per run
+    const std::string sun_lights =
+        "{\n\"classname\" \"light\"\n\"origin\" \"128 128 128\"\n\"_sun\" \"1\"\n\"mangle\" \"0 -90 0\"\n}\n";
+    light_text("sun_entity.map", KingpinRoomMap({}, sun_lights + sun_lights));
+    EXPECT_EQ(KingpinLogCount(warning), 3);
 }
 
 TEST_F(kingpinLight, noBspxByDefault)

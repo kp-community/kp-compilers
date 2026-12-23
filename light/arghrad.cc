@@ -62,6 +62,9 @@ struct light_switches_t
 };
 light_switches_t switches;
 
+// whether this run's sun has been checked against the sky faces
+bool sun_checked = false;
+
 enum class argument_t
 {
     none,
@@ -113,7 +116,7 @@ const std::vector<option_t> &options()
         {"-nominlimit", argument_t::none, {}, note_t::plain},
         {"-nostopbleed", argument_t::none, {}, note_t::plain},
         {"-nosplotchfix", argument_t::none, {}, note_t::plain},
-        {"-chopsky", argument_t::number, {}, note_t::plain},
+        {"-chopsky", argument_t::number, {}, note_t::warning},
         {"-chopwarp", argument_t::number, {}, note_t::plain},
         {"-chopcurve", argument_t::number, {}, note_t::plain},
         {"-nocoloru", argument_t::none, {}, note_t::plain},
@@ -140,7 +143,11 @@ const option_t *find_option(std::string_view name)
     return nullptr;
 }
 
-// the option's argument as upstream takes it; a number that does not parse is refused
+// the largest number an option takes
+constexpr double max_option_number = 65536;
+
+// the option's argument as upstream takes it; a number that does not parse, is negative or is above
+// max_option_number is refused
 std::string option_argument(const option_t &option, const std::string &text)
 {
     if (option.argument == argument_t::folder) {
@@ -148,8 +155,8 @@ std::string option_argument(const option_t &option, const std::string &text)
     }
     char *end = nullptr;
     const double number = std::strtod(text.c_str(), &end);
-    if (text.empty() || *end != '\0' || !std::isfinite(number)) {
-        FError("{} needs a number, not \"{}\"", option.name, text);
+    if (text.empty() || *end != '\0' || !(number >= 0 && number <= max_option_number)) {
+        FError("{} needs a number from 0 to {}, not \"{}\"", option.name, max_option_number, text);
     }
     return option.scale == 1.f ? text : fmt::format("{}", number * option.scale);
 }
@@ -222,30 +229,49 @@ void light_defaults(const mbsp_t *bsp)
     light_options.dirtscale.set_value(default_dirtscale, game);
     light_options.dirtdepth.set_value(default_dirtdepth, game);
     light_options.dirtangle.set_value(default_dirtangle, game);
+    // ambient light and the sky dome add the same everywhere, corners included (observed from the original tools'
+    // output)
+    light_options.minlight_dirt.set_value(false, game);
+    light_options.sunlight2_dirt.set_value(-1.f, game);
     light_options.surflightscale.set_value(default_surflightscale, game);
     light_options.surflightskyscale.set_value(default_surflightskyscale, game);
     light_options.maxlight.set_value(default_max_luxel * maxlight_per_luxel, game);
     if (classic) {
-        light_options.surflight_minlight_scale.set_value(0.f, game);
-        // the original light's surface lights are white, whatever the texture
+        // the original light's surface lights are white, whatever the texture, and get no floor of their own
         for (size_t i = 0; i < bsp->texinfo.size(); i++) {
+            if (!(bsp->texinfo[i].flags.native_q2 & Q2_SURF_LIGHT)) {
+                continue;
+            }
             surfflags_t &flags = extended_texinfo_flags[i];
-            if ((bsp->texinfo[i].flags.native_q2 & Q2_SURF_LIGHT) && !flags.surflight_color) {
+            if (!flags.surflight_color) {
                 flags.surflight_color = qvec3b{255, 255, 255};
+            }
+            if (!flags.surflight_minlight_scale) {
+                flags.surflight_minlight_scale = 0.f;
             }
         }
     }
 
-    const bool sun = light_options.sunlight.value() != 0 || light_options.sun2.value() != 0 ||
-                     light_options.sunlight2.value() != 0 || light_options.sunlight3.value() != 0;
-    if (sun && !lit_sky_face(bsp)) {
-        logging::print("WARNING: the sun keys light nothing: no sky face has LIGHT and a value\n");
+    sun_checked = false;
+    if (light_options.sunlight.value() != 0 || light_options.sun2.value() != 0 ||
+        light_options.sunlight2.value() != 0 || light_options.sunlight3.value() != 0) {
+        check_sun(bsp);
+    }
+}
+
+void check_sun(const mbsp_t *bsp)
+{
+    if (!sun_checked) {
+        sun_checked = true;
+        if (!lit_sky_face(bsp)) {
+            logging::print("WARNING: the sun keys light nothing: no sky face has LIGHT and a value\n");
+        }
     }
 }
 
 int32_t alphatest_flag(const mbsp_t *bsp)
 {
-    return bsp->loadversion->game == &gamedef_kingpin ? KP_SURF_ALPHA : Q2_SURF_ALPHATEST;
+    return bsp->loadversion->game == &gamedef_kingpin ? int32_t(KP_SURF_ALPHA) : int32_t(Q2_SURF_ALPHATEST);
 }
 
 bool sky_needs_light(const mbsp_t *bsp)

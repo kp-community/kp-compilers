@@ -333,3 +333,6 @@ void light_entity(const mbsp_t *bsp, light_t &light)
     }
 }
 } // namespace kingpin
+    if (light.sun.value()) {
+        check_sun(bsp);
+    }

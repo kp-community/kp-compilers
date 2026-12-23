@@ -37,6 +37,8 @@ namespace kingpin
 void light_worldspawn(const mbsp_t *bsp);
 // Kingpin's light defaults as game defaults (a worldspawn key or an option wins), or -classic's
 void light_defaults(const mbsp_t *bsp);
+// once per run, from the first sun (worldspawn keys or a light entity): a warning when no sky face lets it through
+void check_sun(const mbsp_t *bsp);
 // LoadEntities, after a light's own keys: ArghRad's meanings of its keys. Nothing for other games.
 void light_entity(const mbsp_t *bsp, light_t &light);
 // the surface flag whose faces the trace alpha-tests: Kingpin's SURF_ALPHA, Quake II's ALPHATEST for other games
