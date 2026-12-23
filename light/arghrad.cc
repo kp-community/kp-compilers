@@ -31,17 +31,19 @@
 
 namespace
 {
-// Kingpin's light defaults. The values marked "calibrated" are starting values, calibrated against the original tools'
-// output on kp_light_room.map.
+// Kingpin's light defaults. The values marked "calibrated" are calibrated against the original tools' output on
+// kp_light_room.map: the bounce and surface-light scales with -classic (the floor and wall means of the room's two
+// lights; a ceiling patch of value 1,000 and 10,000; a sky window of value 100), the dirt scale so that the defaults'
+// floor and wall means stay within 25% of the original's.
 constexpr int32_t default_extra = 2;
 constexpr int32_t default_bounces = 8;
-constexpr float default_bouncescale = 0.85f; // calibrated
+constexpr float default_bouncescale = 0.51f; // calibrated
 constexpr float default_bouncecolorscale = 0.5f;
-constexpr float default_dirtscale = 0.75f; // calibrated
+constexpr float default_dirtscale = 0.5f; // calibrated
 constexpr float default_dirtdepth = 128.f;
 constexpr float default_dirtangle = 88.f;
-constexpr float default_surflightscale = 0.65f; // calibrated
-constexpr float default_surflightskyscale = 0.65f; // calibrated
+constexpr float default_surflightscale = 0.14f; // calibrated
+constexpr float default_surflightskyscale = 0.38f; // calibrated
 // the brightest luxel byte
 constexpr float default_max_luxel = 196.f;
 // upstream's maxlight clamps at twice its value in luxel bytes (write.cc), its Quake II minlight adds 128 per unit
