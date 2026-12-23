@@ -395,9 +395,9 @@ std::vector<img::extension_info_t> texture_extensions()
 
 // The BSPX lumps of file appended to lumps, which the written file holds from offset_of_lumps: the directory where
 // LoadBSPFile looks (after the furthest end of the 19 lumps, 4-byte aligned, "BSPX"), then each lump 4-byte aligned, as
-// upstream writes them, with its offset rewritten. An entry outside the file is left out with LoadBSPFile's warning,
-// and a directory whose entries do not fit the file is left out whole; the file is refused when the lumps kept would
-// take it past INT32_MAX bytes, before any is copied.
+// upstream writes them, with its offset rewritten. An entry outside the file ends the directory with LoadBSPFile's
+// warning, as LoadBSPFile stops there, and a directory whose entries do not fit the file is left out whole; the file
+// is refused when the lumps kept would take it past INT32_MAX bytes, before any is copied.
 static void append_bspx(
     const fs::path &bsp, const ibsp_file_t &file, std::vector<uint8_t> &lumps, size_t offset_of_lumps)
 {
@@ -432,7 +432,7 @@ static void append_bspx(
         stream >= lump;
         if (lump.fileofs > size || lump.filelen > size - lump.fileofs) {
             logging::print("WARNING: invalid BSPX lump at index {}\n", i);
-            continue;
+            break;
         }
         kept.push_back(lump);
         end += sizeof(bspx_lump_t) + ((uint64_t(lump.filelen) + 3) & ~uint64_t(3));

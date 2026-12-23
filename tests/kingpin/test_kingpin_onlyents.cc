@@ -180,19 +180,21 @@ TEST_F(kingpinOnlyents, bspxLumpsKept)
     EXPECT_EQ(EntData_Parse(KingpinLoad(bsp)).front().get("message"), "changed");
 }
 
-// a .bsp from anyone: an entry that lies outside the file is left out with LoadBSPFile's warning, the others kept
-TEST_F(kingpinOnlyents, bspxEntryOutsideFileLeftOut)
+// a .bsp from anyone: an entry that lies outside the file ends the directory with LoadBSPFile's warning; the entries
+// before it are kept, as LoadBSPFile loads them
+TEST_F(kingpinOnlyents, bspxEntryOutsideFileEndsDirectory)
 {
     const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
     const std::vector<uint8_t> compiled = KingpinReadFile(bsp);
     const std::vector<uint8_t> kept{9, 8, 7, 6};
-    std::vector<uint8_t> file = with_bspx(compiled, {{"OUTSIDE", {1, 2, 3, 4}}, {"KEPT", kept}});
-    file = KingpinWithU32(std::move(file), bspx_directory(compiled) + 8 + 24, uint32_t(file.size() + 4));
+    std::vector<uint8_t> file =
+        with_bspx(compiled, {{"KEPT", kept}, {"OUTSIDE", {1, 2, 3, 4}}, {"AFTER", {5, 6, 7, 8}}});
+    file = KingpinWithU32(std::move(file), bspx_directory(compiled) + 8 + 32 + 24, uint32_t(file.size() + 4));
     KingpinWriteFile(bsp, file);
 
     kingpin::replace_entity_lump(bsp, before.dentdata);
 
-    EXPECT_EQ(KingpinLogCount("WARNING: invalid BSPX lump at index 0"), 1);
+    EXPECT_EQ(KingpinLogCount("WARNING: invalid BSPX lump at index 1"), 1);
     EXPECT_EQ(load_bspx(bsp), (bspxentries_t{{"KEPT", kept}}));
 }
 
