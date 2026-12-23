@@ -38,9 +38,9 @@ std::vector<std::string> open_level_problems(const mbsp_t &bsp);
 // loud notice naming bsp_path and every problem; else a stop (FError) naming them and saying -ibsp asked for IBSP.
 const bspversion_t *write_version(const mbsp_t &bsp, const fs::path &bsp_path, bool allow_qbsp);
 // kpc-vis and kpc-light, after they wrote bsp_path and closed their log: an IBSP file that is no longer open is
-// rewritten as QBSP after write_version's notice, or, unless allow_qbsp, stays and stops (FError); the notice or stop
-// is appended to the program's log, log_path as logging::init takes it with log_settings. A QBSP file, or an open
-// IBSP, is left as it is.
+// rewritten as QBSP after write_version's notice, or, unless allow_qbsp, stays and stops (FError); the notice is
+// appended to the program's log, log_path as logging::init takes it with log_settings (logappend is set), and the stop
+// reaches the log through the caller's exit_on_exception. A QBSP file, or an open IBSP, is left as it is.
 void settle_format(
     const fs::path &bsp_path, bool allow_qbsp, const fs::path &log_path, settings::common_settings &log_settings);
 } // namespace kingpin

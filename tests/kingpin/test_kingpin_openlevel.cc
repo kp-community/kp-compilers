@@ -246,6 +246,7 @@ TEST_F(kingpinOpenLevel, settleIbspStop)
         testing::ThrowsMessage<std::exception>(testing::AllOf(
             testing::HasSubstr("kp_rooms.bsp was written as IBSP and goes past Kingpin 1.21's limits"),
             testing::HasSubstr("MAX_MAP_VISIBILITY"))));
+    logging::close();
     EXPECT_EQ(KingpinReadFile(bsp), file);
     EXPECT_EQ(KingpinLogCount("NOTICE"), 0);
 }
@@ -276,13 +277,18 @@ TEST_F(kingpinOpenLevel, lightSettles)
     ibsp.insert(ibsp.end() - 1, "-ibsp");
     EXPECT_THAT([&] { kpc_light_main(ibsp); },
         refused("kp_rooms.bsp was written as IBSP and goes past Kingpin 1.21's limits"));
+    logging::close();
     EXPECT_EQ(raw_lumps(bsp).first, uint32_t(Q2_BSPIDENT));
     EXPECT_EQ(KingpinLogCount("NOTICE: "), 0);
 
     EXPECT_EQ(kpc_light_main(args), 0);
     EXPECT_EQ(raw_lumps(bsp).first, uint32_t(Q2_QBISMIDENT));
     EXPECT_EQ(KingpinLogCount("NOTICE: "), 1);
-    EXPECT_EQ(count_in_file(fs::path(bsp).replace_filename("kp_rooms-light.log"), "NOTICE: "), 1);
+    logging::close();
+    const fs::path log = fs::path(bsp).replace_filename("kp_rooms-light.log");
+    EXPECT_EQ(count_in_file(log, "NOTICE: "), 1);
+    // both runs wrote their header: the second one appended
+    EXPECT_EQ(count_in_file(log, " / ericw-tools "), 2);
     EXPECT_EQ(KingpinLoad(bsp).loadversion, &bspver_kp_qbsp);
 }
 
