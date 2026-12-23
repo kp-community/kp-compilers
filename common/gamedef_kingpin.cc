@@ -22,13 +22,20 @@
 #include <common/bspfile_q2.hh>
 #include <common/bspxfile.hh>
 #include <common/cmdlib.hh>
+#include <common/entdata.h>
 #include <common/fs.hh>
 #include <common/log.hh>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
 
 // Quake II's game definition, reached when called (it lives in another file, so not while this one initialises)
 static const gamedef_t &quake2()
@@ -311,6 +318,74 @@ contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base)
         c |= EWT_CFLAG_Q2_UNUSED_30;
     }
     return contentflags_t::make(c);
+}
+
+// The three numbers of a _color value: three tokens, each read whole as a finite number; nothing otherwise
+static std::optional<std::array<double, 3>> color_numbers(const std::string &value)
+{
+    std::istringstream stream(value);
+    std::array<double, 3> numbers;
+    size_t count = 0;
+    for (std::string token; stream >> token; ++count) {
+        if (count == numbers.size()) {
+            return std::nullopt;
+        }
+        try {
+            size_t used;
+            numbers[count] = std::stod(token, &used);
+            if (used != token.size() || !std::isfinite(numbers[count])) {
+                return std::nullopt;
+            }
+        } catch (const std::invalid_argument &) {
+            return std::nullopt;
+        } catch (const std::out_of_range &) {
+            return std::nullopt;
+        }
+    }
+    if (count != numbers.size()) {
+        return std::nullopt;
+    }
+    return numbers;
+}
+
+void scale_light_color(entdict_t &entity)
+{
+    if (!entity.get("classname").starts_with("light")) {
+        return;
+    }
+    auto it = entity.find("_color");
+    if (it == entity.end()) {
+        return;
+    }
+    const auto numbers = color_numbers(it->second);
+    if (!numbers) {
+        logging::print("WARNING: {} at {} has _color \"{}\" that is not three numbers; written as it is\n",
+            entity.get("classname"), entity.get("origin"), it->second);
+        return;
+    }
+    // bounded before it is narrowed to float
+    if (!std::ranges::all_of(*numbers, [](double d) { return 0 <= d && d <= 255; })) {
+        logging::print("WARNING: {} at {} has _color \"{}\" outside 0-255; written as it is\n", entity.get("classname"),
+            entity.get("origin"), it->second);
+        return;
+    }
+    // as light reads it: floats, already 0-1 when all three are within [0, 1]
+    const std::array<float, 3> color{
+        static_cast<float>((*numbers)[0]), static_cast<float>((*numbers)[1]), static_cast<float>((*numbers)[2])};
+    if (std::ranges::all_of(color, [](float f) { return 0 <= f && f <= 1; })) {
+        return;
+    }
+    std::string written;
+    for (float f : color) {
+        char text[64];
+        auto [end, ec] = std::to_chars(text, text + sizeof(text), f / 255.f, std::chars_format::fixed);
+        Q_assert(ec == std::errc{});
+        if (!written.empty()) {
+            written += ' ';
+        }
+        written.append(text, end);
+    }
+    it->second = written;
 }
 
 std::span<const ibsp_limit_t> ibsp_limits()
