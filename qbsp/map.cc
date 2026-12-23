@@ -1953,7 +1953,10 @@ void ProcessAreaPortal(mapentity_t &entity)
 
         for (auto &face : brush.faces) {
             face.contents = brush.contents;
-            face.texinfo = map.skip_texinfo;
+            // Kingpin keeps the mapper's texinfo on an areaportal's sides (observed from the original tools' output)
+            if (qbsp_options.target_game != &gamedef_kingpin) {
+                face.texinfo = map.skip_texinfo;
+            }
         }
     }
 
