@@ -1,9 +1,9 @@
 # Kingpin's programs and the registration of Kingpin's sources.
 #
 # Included from the top CMakeLists.txt after every upstream target exists. kpc-bsp, kpc-vis and kpc-light are built
-# into the top of the build tree; upstream's programs are built only when named as a target.
+# into the top of the build tree; upstream's programs, and maputil's library, are built only when named as a target.
 
-set_target_properties(qbsp vis light bspinfo bsputil maputil PROPERTIES EXCLUDE_FROM_ALL TRUE)
+set_target_properties(qbsp vis light bspinfo bsputil maputil libmaputil PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 add_executable(kpc-bsp qbsp/kpc_bsp.cc)
 target_link_libraries(kpc-bsp libqbsp)
