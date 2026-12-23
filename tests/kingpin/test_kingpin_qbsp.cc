@@ -418,7 +418,8 @@ TEST_F(kingpinQbsp, lightColorsNotNumbersKept)
         "255 220", "255 abc 0", "255 220 170 5", "nan 0 0", "255x 0 0", "300 0 0", "-1 0 0", "1e39 0 0"};
     std::string entities;
     for (size_t i = 0; i < std::size(colors); i++) {
-        entities += point_entity("light", fmt::format("{} 64 64", 64 + 32 * i), "\"_color\" \"" + colors[i] + "\"\n");
+        entities +=
+            point_entity("light", fmt::format("{} 64 64", 64 + 32 * i), fmt::format("\"_color\" \"{}\"\n", colors[i]));
     }
 
     const std::vector<entdict_t> lump = compiled_entities(entities);
