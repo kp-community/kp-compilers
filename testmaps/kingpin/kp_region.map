@@ -1,6 +1,7 @@
-// kp_region.map: two rooms along x joined by a doorway, a player start and a light in each, and in each room a
-// 32-unit brush textured with a region texture name (common/region in room 1, region in room 2). Kingpin compiles
-// such a brush as an ordinary solid brush and compiles the whole map.
+// kp_region.map: two rooms along x joined by a doorway, a player start and a light in each, and 32-unit brushes
+// textured with region texture names: common/region and common/antiregion in room 1, region in room 2, and in room
+// 2 a func_wall holding a common/region brush and a kpc/wall brush. Kingpin compiles each such brush as an ordinary
+// solid brush of its model and compiles the whole map.
 {
 "classname" "worldspawn"
 {
@@ -91,6 +92,14 @@
 ( 800 272 32 ) ( 801 272 32 ) ( 800 272 33 ) region 0 0 0 1 1 0 0 0
 ( 800 272 32 ) ( 800 272 33 ) ( 800 273 32 ) region 0 0 0 1 1 0 0 0
 }
+{
+( 128 384 0 ) ( 128 385 0 ) ( 128 384 1 ) common/antiregion 0 0 0 1 1 0 0 0
+( 128 384 0 ) ( 128 384 1 ) ( 129 384 0 ) common/antiregion 0 0 0 1 1 0 0 0
+( 128 384 0 ) ( 129 384 0 ) ( 128 385 0 ) common/antiregion 0 0 0 1 1 0 0 0
+( 160 416 32 ) ( 160 417 32 ) ( 161 416 32 ) common/antiregion 0 0 0 1 1 0 0 0
+( 160 416 32 ) ( 161 416 32 ) ( 160 416 33 ) common/antiregion 0 0 0 1 1 0 0 0
+( 160 416 32 ) ( 160 416 33 ) ( 160 417 32 ) common/antiregion 0 0 0 1 1 0 0 0
+}
 }
 {
 "classname" "info_player_start"
@@ -109,4 +118,23 @@
 "classname" "light"
 "origin" "784 400 200"
 "light" "300"
+}
+{
+"classname" "func_wall"
+{
+( 848 384 0 ) ( 848 385 0 ) ( 848 384 1 ) common/region 0 0 0 1 1 0 0 0
+( 848 384 0 ) ( 848 384 1 ) ( 849 384 0 ) common/region 0 0 0 1 1 0 0 0
+( 848 384 0 ) ( 849 384 0 ) ( 848 385 0 ) common/region 0 0 0 1 1 0 0 0
+( 880 416 32 ) ( 880 417 32 ) ( 881 416 32 ) common/region 0 0 0 1 1 0 0 0
+( 880 416 32 ) ( 881 416 32 ) ( 880 416 33 ) common/region 0 0 0 1 1 0 0 0
+( 880 416 32 ) ( 880 416 33 ) ( 880 417 32 ) common/region 0 0 0 1 1 0 0 0
+}
+{
+( 944 384 0 ) ( 944 385 0 ) ( 944 384 1 ) kpc/wall 0 0 0 1 1 0 0 0
+( 944 384 0 ) ( 944 384 1 ) ( 945 384 0 ) kpc/wall 0 0 0 1 1 0 0 0
+( 944 384 0 ) ( 945 384 0 ) ( 944 385 0 ) kpc/wall 0 0 0 1 1 0 0 0
+( 976 416 32 ) ( 976 417 32 ) ( 977 416 32 ) kpc/wall 0 0 0 1 1 0 0 0
+( 976 416 32 ) ( 977 416 32 ) ( 976 416 33 ) kpc/wall 0 0 0 1 1 0 0 0
+( 976 416 32 ) ( 976 416 33 ) ( 976 417 32 ) kpc/wall 0 0 0 1 1 0 0 0
+}
 }
