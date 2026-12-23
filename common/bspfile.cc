@@ -20,6 +20,7 @@
 #include <common/cmdlib.hh>
 #include <common/mathlib.hh>
 #include <common/bspfile.hh>
+#include <common/gamedef_kingpin.hh>
 #include <common/fs.hh>
 #include <common/imglib.hh>
 #include <common/log.hh>
@@ -1454,6 +1455,8 @@ bool ConvertBSPFormat(bspdata_t *bspdata, const bspversion_t *to_version)
                 bspdata->bsp = ConvertGenericToQ1BSP<bsp29_t>(mbsp, to_version);
             } else if (to_version == &bspver_q2) {
                 bspdata->bsp = ConvertGenericToQ2BSP<q2bsp_t>(mbsp, to_version);
+            } else if (to_version == &bspver_kp) {
+                bspdata->bsp = ConvertGenericToQ2BSP<q2bsp_t>(mbsp, to_version);
             } else if (to_version == &bspver_qbism) {
                 bspdata->bsp = ConvertGenericToQ2BSP<q2bsp_qbism_t>(mbsp, to_version);
             } else if (to_version == &bspver_bsp2rmq || to_version == &bspver_h2bsp2rmq) {
@@ -1770,6 +1773,7 @@ void LoadBSPFile(fs::path &filename, bspdata_t *bspdata)
     } else {
         FError("Unknown format");
     }
+    bspdata->version = kingpin::read_version(bspdata->version); // Kingpin's when it is the default game
 
     size_t bspxofs;
 
