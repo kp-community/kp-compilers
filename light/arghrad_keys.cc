@@ -17,20 +17,319 @@
     See file, 'COPYING', for details.
 */
 
+// ArghRad's light and worldspawn keys for Kingpin maps. Keys are case-sensitive: a mis-cased known key is ignored
+// with one warning per spelling. Kingpin's code changes no key: the keys below are read, never written back.
+//
+// Names that upstream's light reads and that Kingpin maps may carry, and which meaning applies:
+//
+// | Key (on)                                        | Meaning in Kingpin                                          |
+// |-------------------------------------------------|-------------------------------------------------------------|
+// | light, _light, _color, style, origin (light)     | the same as upstream's                                       |
+// | wait, _wait, _fade (light)                       | upstream's distance scale (wait)                             |
+// | _falloff (light)                                 | 0 linear, 1 brightness / distance, 2 brightness / distance^2 |
+// | falloff (light)                                  | ignored: the cut-off distance is _distance                   |
+// | delay (light)                                    | ignored: the formula is _falloff                             |
+// | angle (light)                                    | ignored: not a cone size in Kingpin maps; noted              |
+// | _cone, _mangle, target (light)                   | the same as upstream's spotlight                             |
+// | _sun 1, dirt, bouncescale and upstream's own     | the same as upstream's                                       |
+// | light (worldspawn)                               | ambient light added to every luxel, as _ambient              |
+// | _ambient (worldspawn) beside light               | ignored with a warning                                       |
+// | _minlight (worldspawn)                           | kpc-bsp's per-face minlight, as upstream's                   |
+// | _sun2 (worldspawn)                               | ArghRad's second sun's target: noted; never a brightness     |
+// | sun2, _sun2_light, sun2_color, sun2_mangle,      | upstream's second sun, only with a direction key             |
+// |   _sun2_angle, _sun2_vector (worldspawn)         |                                                              |
+// | dist, range, gamma, anglescale, maxlight, dirt,  | the same as upstream's                                       |
+// |   bounce, phong (worldspawn)                     |                                                              |
+
 #include <light/arghrad.hh>
+
+#include <light/entities.hh>
+#include <light/light.hh>
 
 #include <common/bspfile.hh>
 #include <common/gamedef_kingpin.hh>
+#include <common/log.hh>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <locale>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
 
 namespace kingpin
 {
+// the light keys Kingpin reads besides upstream's light settings
+static const std::set<std::string> light_keys{"_fade", "_falloff", "_distance", "_angwait", "_angfade", "_spotangle",
+    "_spotvector", "_spotpoint", "_focus", "classname", "target", "targetname", "spawnflags"};
+// the worldspawn keys Kingpin reads besides upstream's worldspawn settings
+static const std::set<std::string> worldspawn_keys{"_ambient", "_sun", "_sun_target", "_sun_vector", "_sun_ambient",
+    "_sky_ambient", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2_light", "_sun2_angle", "_sun2_vector",
+    "classname"};
+// keys not supported yet, noted once
+static const std::set<std::string> light_noted{"_focus", "angle"};
+static const std::set<std::string> worldspawn_noted{
+    "_sun", "_sun_target", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2"};
+static const std::set<std::string> bmodel_noted{"_minlighta", "_ambient"};
+
+// the numbers of value, if it holds only finite numbers
+static std::optional<std::vector<double>> numbers(const std::string &value)
+{
+    std::istringstream in(value);
+    in.imbue(std::locale::classic());
+    std::vector<double> result;
+    double v;
+    while (in >> v) {
+        if (!std::isfinite(v)) {
+            return std::nullopt;
+        }
+        result.push_back(v);
+    }
+    if (!in.eof()) {
+        return std::nullopt;
+    }
+    return result;
+}
+
+static std::string lower(std::string s)
+{
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
+    return s;
+}
+
+// the mangle (yaw pitch roll) pointing along v, if v is not zero
+static std::optional<qvec3f> mangle_toward(const qvec3d &v)
+{
+    if (qv::length(v) == 0) {
+        return std::nullopt;
+    }
+    return qv::mangle_from_vec(qvec3f(qv::normalize(v)));
+}
+
+// a one-number or red-green-blue brightness, 0-255 each: {brightness, colour scaled to 0-255}
+static std::optional<std::pair<float, qvec3f>> brightness(const std::string &value)
+{
+    const auto v = numbers(value);
+    if (!v || (v->size() != 1 && v->size() != 3) ||
+        std::any_of(v->begin(), v->end(), [](double x) { return x < 0 || x > 255; })) {
+        return std::nullopt;
+    }
+    if (v->size() == 1) {
+        return std::pair{static_cast<float>(v->at(0)), qvec3f(255, 255, 255)};
+    }
+    const qvec3f rgb(static_cast<float>(v->at(0)), static_cast<float>(v->at(1)), static_cast<float>(v->at(2)));
+    const float most = qv::max(rgb);
+    return std::pair{most, most > 0 ? rgb * (255.f / most) : qvec3f(255, 255, 255)};
+}
+
+static void warn_worldspawn(const std::string &key, const std::string &value)
+{
+    logging::print("WARNING: worldspawn key \"{}\" has an invalid value \"{}\"; ignored\n", key, value);
+}
+
+static bool known_light_key(const light_t &probe, const std::string &key)
+{
+    return probe.find_setting(key) != nullptr || light_keys.contains(key);
+}
+
+static bool known_worldspawn_key(const std::string &key)
+{
+    return light_options.find_setting(key) != nullptr || worldspawn_keys.contains(key);
+}
+
+static bool is_light(const entdict_t &entdict)
+{
+    return entdict.get("classname").starts_with("light");
+}
+
+// the case warning and the notes, one line per spelling with its count
+static void check_keys()
+{
+    const light_t probe;
+    // (key, what carries it) -> count
+    std::map<std::pair<std::string, std::string>, int> miscased, noted;
+    for (const entdict_t &entdict : GetEntdicts()) {
+        const bool world = entdict.get("classname") == "worldspawn";
+        const bool light = is_light(entdict);
+        const std::string on = world ? "worldspawn" : light ? "lights" : "brush entities";
+        for (const auto &[key, value] : entdict) {
+            const std::string low = lower(key);
+            if ((world && worldspawn_noted.contains(key)) || (light && light_noted.contains(key)) ||
+                (!world && !light && entdict.get("model").starts_with("*") && bmodel_noted.contains(key)) ||
+                (world && key.starts_with("_sun") && key.size() > 4 && key[4] >= '3' && key[4] <= '9')) {
+                noted[{key, on}]++;
+            } else if (key != low && ((world && !known_worldspawn_key(key) && known_worldspawn_key(low)) ||
+                                         (light && !known_light_key(probe, key) && known_light_key(probe, low)))) {
+                miscased[{key, on}]++;
+            }
+        }
+    }
+    for (const auto &[where, count] : miscased) {
+        logging::print("WARNING: key \"{}\" on {}{} ignored: keys are case-sensitive (\"{}\")\n", where.first,
+            where.second == "worldspawn" ? "" : std::to_string(count) + " ", where.second, lower(where.first));
+    }
+    for (const auto &[where, count] : noted) {
+        logging::print("key \"{}\" on {}{} is not supported yet; ignored\n", where.first,
+            where.second == "worldspawn" ? "" : std::to_string(count) + " ", where.second);
+    }
+}
+
 void light_worldspawn(const mbsp_t *bsp)
 {
     if (bsp->loadversion->game != &gamedef_kingpin) {
         return;
     }
+    check_keys();
+
+    const entdict_t &world = WorldEnt();
+
+    // light or _ambient (light first): added to every luxel, in 0-255 units where upstream's Quake II minlight is in
+    // 0-1 units
+    const std::string ambient_key = world.has("light") ? "light" : world.has("_ambient") ? "_ambient" : "";
+    if (!ambient_key.empty()) {
+        if (const auto ambient = brightness(world.get(ambient_key))) {
+            light_options.minlight.set_value(ambient->first / 128.f, settings::source::MAP);
+            light_options.minlight_color.set_value(ambient->second, settings::source::MAP);
+            light_options.addminlight.set_value(true, settings::source::MAP);
+            if (ambient_key == "light" && world.has("_ambient")) {
+                logging::print("WARNING: worldspawn \"_ambient\" ignored beside \"light\"\n");
+            }
+        } else {
+            warn_worldspawn(ambient_key, world.get(ambient_key));
+            light_options.minlight.reset();
+        }
+    }
+
+    // _sun2 is not a brightness: sun2 comes only from sun2 or _sun2_light
+    if (world.has("_sun2")) {
+        light_options.sun2.reset();
+        if (world.has("sun2")) {
+            light_options.set_setting("sun2", world.get("sun2"), settings::source::MAP);
+        }
+    }
+    for (const auto &[key, value] : world) {
+        if (key == "_sun_ambient" || key == "_sky_ambient") {
+            if (const auto sky = brightness(value)) {
+                light_options.sunlight2.set_value(sky->first, settings::source::MAP);
+                light_options.sunlight2_color.set_value(sky->second, settings::source::MAP);
+            } else {
+                warn_worldspawn(key, value);
+            }
+        } else if (key == "_sun2_light") {
+            if (const auto v = numbers(value); v && v->size() == 1) {
+                light_options.sun2.set_value(v->at(0), settings::source::MAP);
+            } else {
+                warn_worldspawn(key, value);
+            }
+        } else if (key == "_sun2_angle") {
+            if (light_options.set_setting("sun2_mangle", value, settings::source::MAP) !=
+                settings::setting_error::NONE) {
+                warn_worldspawn(key, value);
+            }
+        } else if (key == "_sun_vector" || key == "_sun2_vector") {
+            const auto v = numbers(value);
+            const auto mangle = v && v->size() == 3 ? mangle_toward({v->at(0), v->at(1), v->at(2)}) : std::nullopt;
+            if (mangle) {
+                (key == "_sun_vector" ? light_options.sunvec : light_options.sun2vec)
+                    .set_value(*mangle, settings::source::MAP);
+            } else {
+                warn_worldspawn(key, value);
+            }
+        }
+    }
+
+    // a sun shines only along a direction key: upstream's straight-down default does not apply
+    const auto has_any = [&world](std::initializer_list<const char *> keys) {
+        return std::any_of(keys.begin(), keys.end(), [&world](const char *key) { return world.has(key); });
+    };
+    if (!has_any({"_sun_angle", "sun_angle", "_sun_mangle", "sun_mangle", "_sunlight_mangle", "sunlight_mangle",
+            "_sun_vector"})) {
+        light_options.sunlight.reset();
+    }
+    if (!has_any({"_sun2_angle", "_sun2_mangle", "sun2_mangle", "_sun2_vector"})) {
+        light_options.sun2.reset();
+    }
+
     light_defaults(bsp);
 }
 
-void light_entity(const mbsp_t *bsp, light_t &light) { }
+static void warn_light(const light_t &light, const std::string &key, const std::string &value)
+{
+    logging::print("WARNING: light at [{}]: \"{}\" \"{}\" is out of range or not a number; ignored\n",
+        light.origin.value(), key, value);
+}
+
+void light_entity(const mbsp_t *bsp, light_t &light)
+{
+    if (bsp->loadversion->game != &gamedef_kingpin) {
+        return;
+    }
+    // upstream's Quake readings of delay, falloff (and _falloff) and angle do not apply
+    light.formula.reset();
+    light.falloff.reset();
+    light.spotangle.reset();
+
+    float scale = 1;
+    for (const auto &[key, value] : *light.epairs) {
+        const auto v = numbers(value);
+        const bool one = v && v->size() == 1;
+        if (key == "_fade") {
+            if (one && v->at(0) > 0) {
+                light.atten.set_value(v->at(0), settings::source::MAP);
+            } else {
+                warn_light(light, key, value);
+            }
+        } else if (key == "_falloff") {
+            if (one && (v->at(0) == 0 || v->at(0) == 1 || v->at(0) == 2)) {
+                static constexpr light_formula_t formulas[]{LF_LINEAR, LF_INVERSE, LF_INVERSE2};
+                const int type = static_cast<int>(v->at(0));
+                light.formula.set_value(formulas[type], settings::source::MAP);
+                // upstream's inverse formulas are scaled by LF_SCALE and its square
+                scale = std::pow(1.f / LF_SCALE, type);
+            } else {
+                warn_light(light, key, value);
+            }
+        } else if (key == "_distance") {
+            if (one && v->at(0) >= 1) {
+                light.falloff.set_value(v->at(0), settings::source::MAP);
+            } else {
+                warn_light(light, key, value);
+            }
+        } else if (key == "_angwait" || key == "_angfade") {
+            if (one && v->at(0) >= 0 && v->at(0) <= 2) {
+                light.anglescale.set_value(v->at(0) * 0.5, settings::source::MAP);
+            } else {
+                warn_light(light, key, value);
+            }
+        } else if (key == "_cone" || key == "cone") {
+            if (!one || v->at(0) <= 0 || v->at(0) > 180) {
+                warn_light(light, key, value);
+                light.cone.reset();
+            }
+        } else if (key == "_spotangle") {
+            if (v && (v->size() == 2 || v->size() == 3)) {
+                light.mangle.set_value(
+                    {static_cast<float>(v->at(0)), static_cast<float>(v->at(1)), 0.f}, settings::source::MAP);
+            } else {
+                warn_light(light, key, value);
+            }
+        } else if (key == "_spotvector" || key == "_spotpoint") {
+            std::optional<qvec3f> mangle;
+            if (v && v->size() == 3) {
+                const qvec3d point{v->at(0), v->at(1), v->at(2)};
+                mangle = mangle_toward(key == "_spotvector" ? point : point - qvec3d(light.origin.value()));
+            }
+            if (mangle) {
+                light.mangle.set_value(*mangle, settings::source::MAP);
+            } else {
+                warn_light(light, key, value);
+            }
+        }
+    }
+    if (scale != 1) {
+        light.light.set_value(light.light.value() * scale, settings::source::MAP);
+    }
+}
 } // namespace kingpin
