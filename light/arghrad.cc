@@ -34,18 +34,21 @@
 namespace
 {
 // Kingpin's light defaults. The values marked "calibrated" are calibrated against the original tools' output on
-// kp_light_room.map: the bounce and surface-light scales with -classic (the floor and wall means of the room's two
-// lights; a ceiling patch of value 1,000 and 10,000; a sky window of value 100), the dirt scale so that the defaults'
-// floor and wall means stay within 25% of the original's.
+// kp_light_room.map: the bounce and surface-light scales with -classic (the floor, wall and ceiling means of the room's
+// two lights; the floor under a ceiling patch of value 1,000 and 10,000 and under a sky window of value 100), the dirt
+// scale so that the defaults' means stay within about 25% of the original's.
+// the original light's lights shine with the full cosine of the angle of incidence (observed from the original
+// tools' output)
+constexpr float default_anglescale = 1.f;
 constexpr int32_t default_extra = 2;
 constexpr int32_t default_bounces = 8;
-constexpr float default_bouncescale = 0.51f; // calibrated
+constexpr float default_bouncescale = 0.7f; // calibrated
 constexpr float default_bouncecolorscale = 0.5f;
 constexpr float default_dirtscale = 0.5f; // calibrated
 constexpr float default_dirtdepth = 128.f;
 constexpr float default_dirtangle = 88.f;
-constexpr float default_surflightscale = 0.14f; // calibrated
-constexpr float default_surflightskyscale = 0.38f; // calibrated
+constexpr float default_surflightscale = 0.115f; // calibrated
+constexpr float default_surflightskyscale = 0.36f; // calibrated
 // the brightest luxel byte
 constexpr float default_max_luxel = 196.f;
 // upstream's maxlight clamps at twice its value in luxel bytes (write.cc), its Quake II minlight adds 128 per unit
@@ -93,6 +96,8 @@ struct option_t
     note_t note = note_t::none;
     bool light_switches_t::*sets = nullptr;
     float scale = 1.f;
+    // 0 refused: upstream's 0 means no clamp at all
+    bool above_zero = false;
 };
 
 const std::vector<option_t> &options()
@@ -111,8 +116,8 @@ const std::vector<option_t> &options()
         {"-minlighta", argument_t::number, {"-minlight", "#", "-addmin", "1"}, note_t::none, nullptr,
             minlight_per_luxel},
         {"-maxlight", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr,
-            luxels_per_unit * maxlight_per_luxel},
-        {"-maxlighta", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr, maxlight_per_luxel},
+            luxels_per_unit * maxlight_per_luxel, true},
+        {"-maxlighta", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr, maxlight_per_luxel, true},
         {"-gamedir", argument_t::folder, {"-basedir", "#"}},
         {"-moddir", argument_t::folder, {"-gamedir", "#"}},
         {"-nominlimit", argument_t::none, {}, note_t::plain},
@@ -149,7 +154,7 @@ const option_t *find_option(std::string_view name)
 constexpr double max_option_number = 65536;
 
 // the option's argument as upstream takes it; a number that does not parse, is negative or is above
-// max_option_number is refused
+// max_option_number is refused, and 0 for an option above_zero
 std::string option_argument(const option_t &option, const std::string &text)
 {
     if (option.argument == argument_t::folder) {
@@ -159,6 +164,9 @@ std::string option_argument(const option_t &option, const std::string &text)
     const double number = std::strtod(text.c_str(), &end);
     if (text.empty() || *end != '\0' || !(number >= 0 && number <= max_option_number)) {
         FError("{} needs a number from 0 to {}, not \"{}\"", option.name, max_option_number, text);
+    }
+    if (option.above_zero && number == 0) {
+        FError("{} needs a number above 0, not \"{}\"", option.name, text);
     }
     return option.scale == 1.f ? text : fmt::format("{}", number * option.scale);
 }
@@ -233,6 +241,7 @@ void light_defaults(const mbsp_t *bsp)
     if (!classic && !switches.noextra) {
         light_options.extra.set_value(default_extra, game);
     }
+    light_options.global_anglescale.set_value(default_anglescale, game);
     light_options.bounce.set_value(default_bounces, game);
     light_options.bouncescale.set_value(default_bouncescale, game);
     light_options.bouncecolorscale.set_value(classic ? 0.f : default_bouncecolorscale, game);

@@ -76,6 +76,8 @@ static const std::set<std::string> light_noted{"_focus", "_distance", "angle"};
 static const std::set<std::string> worldspawn_noted{
     "_sun", "_sun_target", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2"};
 static const std::set<std::string> bmodel_noted{"_minlighta", "_ambient", "_lightmin"};
+// whether an _angwait or _angfade above 1 has been noted in this run
+static bool angle_noted = false;
 
 // the numbers of value, if it holds only finite numbers
 static std::optional<std::vector<double>> numbers(const std::string &value)
@@ -204,19 +206,28 @@ static void check_keys()
     }
 }
 
+// the setting back to its default when the map set it; a value from the command line stays
+static void reset_map_value(settings::setting_base &setting)
+{
+    if (setting.get_source() == settings::source::MAP) {
+        setting.reset();
+    }
+}
+
 void light_worldspawn(const mbsp_t *bsp)
 {
     if (bsp->loadversion->game != &gamedef_kingpin) {
         return;
     }
     check_keys();
+    angle_noted = false;
 
     const entdict_t &world = WorldEnt();
 
     // _minlight adds, as light does: kpc-bsp's per-face floor and upstream's reading of the worldspawn key are undone
     if (world.has("_minlight")) {
         undo_world_minlight(bsp, world.get_float("_minlight"));
-        light_options.minlight.reset();
+        reset_map_value(light_options.minlight);
     }
 
     // light, _ambient or _minlight (the first present; the others are ignored with a warning): added to every luxel,
@@ -243,13 +254,13 @@ void light_worldspawn(const mbsp_t *bsp)
             light_options.addminlight.set_value(true, settings::source::MAP);
         } else {
             warn_worldspawn(ambient_key, value);
-            light_options.minlight.reset();
+            reset_map_value(light_options.minlight);
         }
     }
 
     // _sun2 is not a brightness: sun2 comes only from sun2 or _sun2_light
     if (world.has("_sun2")) {
-        light_options.sun2.reset();
+        reset_map_value(light_options.sun2);
         if (world.has("sun2")) {
             light_options.set_setting("sun2", world.get("sun2"), settings::source::MAP);
         }
@@ -277,7 +288,7 @@ void light_worldspawn(const mbsp_t *bsp)
             if (const auto v = numbers(value); !v || v->size() != 3) {
                 logging::print(
                     "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, value);
-                light_options.sky_surface.reset();
+                reset_map_value(light_options.sky_surface);
             }
         } else if (key == "_sun_vector" || key == "_sun2_vector") {
             const auto v = numbers(value);
@@ -293,10 +304,10 @@ void light_worldspawn(const mbsp_t *bsp)
 
     // a sun shines only along a valid direction key: upstream's straight-down default does not apply
     if (!light_options.sunvec.is_changed()) {
-        light_options.sunlight.reset();
+        reset_map_value(light_options.sunlight);
     }
     if (!light_options.sun2vec.is_changed()) {
-        light_options.sun2.reset();
+        reset_map_value(light_options.sun2);
     }
 
     light_defaults(bsp);
@@ -340,7 +351,13 @@ void light_entity(const mbsp_t *bsp, light_t &light)
             }
         } else if (key == "_angwait" || key == "_angfade") {
             if (one && v->at(0) >= 0 && v->at(0) <= 2) {
-                light.anglescale.set_value(v->at(0) * 0.5, settings::source::MAP);
+                // 1 is the full cosine, the most upstream's anglescale gives
+                if (v->at(0) > 1 && !angle_noted) {
+                    angle_noted = true;
+                    logging::print("light at [{}]: \"{}\" \"{}\" above 1 is taken as 1 (noted once)\n",
+                        light.origin.value(), key, value);
+                }
+                light.anglescale.set_value(std::min(v->at(0), 1.0), settings::source::MAP);
             } else {
                 warn_light(light, key, value);
             }
@@ -375,5 +392,11 @@ void light_entity(const mbsp_t *bsp, light_t &light)
     if (light.sun.value()) {
         check_sun(bsp);
     }
+}
+
+bool parses_escapes(const mbsp_t *bsp)
+{
+    // the original light leaves the entity text unchanged (observed from the original tools' output)
+    return bsp->loadversion->game != &gamedef_kingpin;
 }
 } // namespace kingpin

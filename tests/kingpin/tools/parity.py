@@ -6,7 +6,8 @@ What must be equal: the brush contents (as a multiset), the leaf contents (as a 
 set, no hint or skip face in either map, and at the points of a grid over A's world (about N points, default 10000; a
 point within 1 unit of a brush's surface may differ) the contents of the leaf holding the point and the contents of the
 brushes holding it (what a trace meets). Visibility is compared one way: for every pair of grid points in empty space
-that A shows both ways, B shows it (B may show more).
+that A shows both ways, B shows it (B may show more), unless the straight segment between the two points meets solid
+in B's tree.
 
 The known differences are listed by name below (KNOWN) and printed apart, with what they leave out of a comparison.
 Exit 0 when nothing else differs, 1 when something does, 2 when a file cannot be read.
@@ -53,6 +54,10 @@ KNOWN = {
     "original vis one-way pairs": "The original vis gives different results on the same portal file from run to run, "
                                   "sometimes showing a cluster from another but not the reverse. Pairs of points A "
                                   "shows only one way are left out of the visibility comparison.",
+    "the original's larger leaves": "The original vis can leave a large leaf where B cuts the same space into smaller "
+                                    "ones: a point in A's leaf takes that leaf's visibility, the same point in B a "
+                                    "smaller leaf's, which may be hidden. A pair of points A shows and B hides is "
+                                    "counted apart when the straight segment between them meets solid in B's tree.",
     "the original light's Phong mark": "The original light sets bit 31 on the texinfos of faces it smooths (a value "
                                        "without LIGHT); kpc-light keeps the map's flags. --light counts those texinfos "
                                        "apart.",
@@ -234,9 +239,16 @@ def compare(a, b, points):
     clusters = [c for c in clusters if c[0] >= 0 and c[1] >= 0]
     pairs = [(ca, cb, p, qa, qb, q) for ca, cb, p in clusters for qa, qb, q in clusters if a.visible(ca, qa)]
     one_way = sum(1 for ca, _, _, qa, _, _ in pairs if not a.visible(qa, ca))
-    hidden = [f"{p} -> {q}: A shows (clusters {ca} -> {qa}), B hides (clusters {cb} -> {qb})"
-              for ca, cb, p, qa, qb, q in pairs if a.visible(qa, ca) and not b.visible(cb, qb)]
+    hidden, larger_leaves = [], 0
+    for ca, cb, p, qa, qb, q in pairs:
+        if a.visible(qa, ca) and not b.visible(cb, qb):
+            if b.segment_meets_solid(p, q):
+                larger_leaves += 1
+            else:
+                hidden.append(f"{p} -> {q}: A shows (clusters {ca} -> {qa}), B hides (clusters {cb} -> {qb})")
     report.known("original vis one-way pairs", f"{one_way} pairs of points A shows only one way, left out")
+    report.known("the original's larger leaves", f"{larger_leaves} pairs of points A shows and B hides with solid "
+                 "between them in B, left out")
     report.check(f"visibility: B shows what A shows ({len(clusters)} empty points, {len(clusters) ** 2} pairs)",
                  hidden)
     return report.differences

@@ -87,6 +87,7 @@ TEST_F(kingpinLight, defaults)
     EXPECT_FLOAT_EQ(light_options.bouncecolorscale.value(), 0.5);
     EXPECT_TRUE(light_options.bouncestyled.value());
     EXPECT_TRUE(light_options.phongallowed.value());
+    EXPECT_FLOAT_EQ(light_options.global_anglescale.value(), 1);
 }
 
 TEST_F(kingpinLight, worldspawnKeyBeatsDefault)
@@ -109,6 +110,17 @@ TEST_F(kingpinLight, optionBeatsWorldspawnKey)
     EXPECT_EQ(light_options.bounce.value(), 3);
 }
 
+// an ambient option beats the worldspawn's _minlight, which then adds nothing
+TEST_F(kingpinLight, ambientOptionBeatsWorldspawnMinlight)
+{
+    light_text("minlight_both.map", with_worldspawn_keys(KingpinRoomMap({}), "\"_minlight\" \"50\"\n"),
+        {"-ambienta", "10"});
+    EXPECT_FLOAT_EQ(light_options.minlight.value(), 10.f / 128);
+    light_text("minlight_both.map", with_worldspawn_keys(KingpinRoomMap({}), "\"_minlight\" \"50\"\n"),
+        {"-minlight", "0.5"});
+    EXPECT_FLOAT_EQ(light_options.minlight.value(), 0.5f);
+}
+
 TEST_F(kingpinLight, classic)
 {
     KingpinLight("kp_light_room.map", {"-classic"});
@@ -118,6 +130,7 @@ TEST_F(kingpinLight, classic)
     EXPECT_FLOAT_EQ(light_options.bouncecolorscale.value(), 0);
     EXPECT_FALSE(light_options.bouncestyled.value());
     EXPECT_FLOAT_EQ(light_options.maxlight.value(), 98);
+    EXPECT_FLOAT_EQ(light_options.global_anglescale.value(), 1);
 
     // the switch holds for one run only
     KingpinLight("kp_light_room.map");
@@ -243,6 +256,9 @@ TEST_F(kingpinLight, badNumber)
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-chop", "big"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "1x"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "-10"}), std::exception);
+    // upstream's 0 would not clamp at all
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlight", "0"}), std::exception);
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "0"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-ambient", "1e300"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-chop"}), std::exception);
 }

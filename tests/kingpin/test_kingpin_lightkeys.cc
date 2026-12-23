@@ -168,10 +168,15 @@ TEST_F(kingpinLightKeys, falloffFormulas)
 
 TEST_F(kingpinLightKeys, angleScale)
 {
+    // 1 is the full cosine, the default; above 1 is taken as 1
     const auto plain = lightmap("plain", room(room_light));
     const auto angwait = lightmap("angwait", room(room_light + kv("_angwait", "0")));
-    EXPECT_GT(total(angwait), total(plain));
+    const auto half = lightmap("half", room(room_light + kv("_angwait", "0.5")));
+    EXPECT_GT(total(angwait), total(half));
+    EXPECT_GT(total(half), total(plain));
     EXPECT_EQ(angwait, lightmap("angfade", room(room_light + kv("_angfade", "0"))));
+    EXPECT_EQ(plain, lightmap("one", room(room_light + kv("_angwait", "1"))));
+    EXPECT_EQ(plain, lightmap("two", room(room_light + kv("_angwait", "2"))));
 }
 
 TEST_F(kingpinLightKeys, spotlightDirections)
@@ -302,7 +307,8 @@ TEST_F(kingpinLightKeys, sunKeys)
     const auto plain = lightmap("plain", room(room_light, {}, {}, true));
     const auto angle = lightmap("angle", room(room_light, sun + kv("_sun_angle", "0 -90"), {}, true));
     EXPECT_GT(total(angle), total(plain));
-    EXPECT_GT(total(angle, 0), total(angle, 2));
+    // the sun adds more red than blue
+    EXPECT_GT(int64_t(total(angle, 0)) - int64_t(total(plain, 0)), int64_t(total(angle, 2)) - int64_t(total(plain, 2)));
     EXPECT_EQ(angle, lightmap("vector", room(room_light, sun + kv("_sun_vector", "0 0 -1"), {}, true)));
     EXPECT_GT(total(lightmap("ambient", room(room_light, sun + kv("_sun_angle", "0 -90") + kv("_sun_ambient", "20"), {}, true))), total(angle));
     // the second sun: ArghRad's names and upstream's
@@ -325,7 +331,7 @@ TEST_F(kingpinLightKeys, upstreamWorldspawnKeysKept)
 {
     const auto plain = lightmap("plain", room(room_light));
     for (const auto &[key, value] : std::vector<std::pair<std::string, std::string>>{{"_range", "2"},
-             {"_gamma", "2"}, {"_dist", "2"}, {"_anglescale", "1"}, {"_maxlight", "0.5"}, {"_dirt", "-1"},
+             {"_gamma", "2"}, {"_dist", "2"}, {"_anglescale", "0.5"}, {"_maxlight", "0.5"}, {"_dirt", "-1"},
              {"_bounce", "0"}}) {
         EXPECT_NE(plain, lightmap("key", room(room_light, kv(key, value)))) << key;
     }
@@ -353,9 +359,9 @@ TEST_F(kingpinLightKeys, entityLumpKeys)
     }
 }
 
-// a path written with backslashes should keep its \b, as the original light keeps it; upstream's escape pass turns the
-// text after it into high-bit text in the lump it writes: off until that is fixed
-TEST_F(kingpinLightKeys, DISABLED_entityLumpBackslash)
+// a path written with backslashes keeps its \b, as the original light keeps it (upstream's escape pass would turn
+// the text after it into high-bit text in the lump it writes)
+TEST_F(kingpinLightKeys, entityLumpBackslash)
 {
     const std::string noise = "{\n\"classname\" \"info_null\"\n\"origin\" \"64 64 64\"\n\"noise\" \"sound\\bell.wav\"\n}\n";
     const fs::path path = KingpinTestDir() / "backslash.map";

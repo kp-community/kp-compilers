@@ -25,6 +25,7 @@ LUMPS = ("entities", "planes", "vertexes", "visibility", "nodes", "texinfo", "fa
          "leafbrushes", "edges", "surfedges", "models", "brushes", "brushsides", "pop", "areas", "areaportals")
 HEADER = struct.Struct("<4si" + "ii" * len(LUMPS))
 MAX_SIZE = 256 << 20    # bytes; a map the engine loads is far smaller
+CONTENTS_SOLID = 0x1
 
 Plane = namedtuple("Plane", "normal dist type")
 Node = namedtuple("Node", "planenum children mins maxs firstface numfaces")
@@ -192,6 +193,34 @@ class Bsp:
     def point_contents(self, x, y, z, model=0):
         """the contents of the leaf holding (x, y, z): the engine's CM_PointContents with model's head node"""
         return self.leafs[self.leaf_at((x, y, z), model)].contents
+
+    def segment_meets_solid(self, p, q, model=0):
+        """whether the straight segment from p to q passes through a solid leaf (CONTENTS_SOLID) of model's tree:
+        the segment is split at each node plane it crosses, a point on a plane in front of it"""
+        pieces = [(self.record("models", model, "model").headnode, p, q)]
+        # each node and leaf of a tree is reached at most once
+        for _ in range(len(self.nodes) + len(self.leafs) + 1):
+            if not pieces:
+                return False
+            num, p, q = pieces.pop()
+            if num < 0:
+                if self.record("leafs", -1 - num, "leaf").contents & CONTENTS_SOLID:
+                    return True
+                continue
+            node = self.record("nodes", num, "node")
+            plane = self.record("planes", node.planenum, "plane of node")
+            n = plane.normal
+            d1 = n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - plane.dist
+            d2 = n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - plane.dist
+            if (d1 >= 0) == (d2 >= 0):
+                pieces.append((node.children[0 if d1 >= 0 else 1], p, q))
+                continue
+            f = d1 / (d1 - d2)
+            m = tuple(a + f * (b - a) for a, b in zip(p, q))
+            near = 0 if d1 >= 0 else 1
+            pieces.append((node.children[near ^ 1], m, q))
+            pieces.append((node.children[near], p, m))
+        raise BspError(f"{self.name}: the tree of model {model} has a cycle")
 
     def cluster(self, leaf):
         return self.record("leafs", leaf, "leaf").cluster
