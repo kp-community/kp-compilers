@@ -599,7 +599,8 @@ static std::list<std::unique_ptr<face_t>> SubdivideFace(std::unique_ptr<face_t> 
     /* special (non-surface cached) faces don't need subdivision */
     const maptexinfo_t &tex = f->get_texinfo();
 
-    if (tex.flags.is_nodraw() || tex.flags.is_hint() || !qbsp_options.target_game->surf_is_subdivided(tex.flags)) {
+    if ((!qbsp_options.includeskip.value() && tex.flags.is_nodraw()) || tex.flags.is_hint() ||
+        !qbsp_options.target_game->surf_is_subdivided(tex.flags)) {
         std::list<std::unique_ptr<face_t>> result;
         result.push_back(std::move(f));
         return result;
