@@ -92,8 +92,18 @@ TEST_F(kingpinEngine, facts)
         EXPECT_NE(cmodel.find(check), std::string::npos) << check;
         engine_limits.at(macro) -= reserve;
     }
-    EXPECT_NE(engine_text(engine / "ref_gl" / "gl_model.c").find("MAX_MAP_SURFEDGES - 1"), std::string::npos);
+    const std::string gl_model = engine_text(engine / "ref_gl" / "gl_model.c");
+    EXPECT_NE(gl_model.find("MAX_MAP_SURFEDGES - 1"), std::string::npos);
     engine_limits.at("MAX_MAP_SURFEDGES") -= 1;
+    // the renderer reads a leaf's face numbers as signed 16-bit and refuses a negative one (Mod_LoadMarksurfaces), so
+    // it draws at most 32768 faces
+    const size_t marksurfaces = gl_model.find("void Mod_LoadMarksurfaces");
+    ASSERT_NE(marksurfaces, std::string::npos);
+    const std::string body = gl_model.substr(marksurfaces, gl_model.find("\n}", marksurfaces) - marksurfaces);
+    EXPECT_TRUE(std::regex_search(body, std::regex(R"(\bshort\s+\*in;)"))) << body;
+    EXPECT_NE(body.find("j = LittleShort(in[i]);"), std::string::npos) << body;
+    EXPECT_NE(body.find("if (j < 0 "), std::string::npos) << body;
+    engine_limits.at("MAX_MAP_FACES") = std::min<uint64_t>(engine_limits.at("MAX_MAP_FACES"), 32768);
     std::map<std::string, uint64_t> compiler_limits;
     for (const kingpin::ibsp_limit_t &limit : kingpin::ibsp_limits()) {
         compiler_limits[limit.name] = limit.limit;
