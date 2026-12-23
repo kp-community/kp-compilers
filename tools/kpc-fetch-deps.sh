@@ -17,7 +17,7 @@ deps="${KPC_DEPS:-$HOME/.cache/kpc-deps}"
 mkdir -p "$deps"
 
 pin() {
-    value=$(sed -n "s/^set($1 \"\([^\"]*\)\")\$/\1/p" "$pins")
+    value=$(tr -d '\r' < "$pins" | sed -n "s/^set($1 \"\([^\"]*\)\")\$/\1/p")
     if [ -z "$value" ]; then
         echo "$pins lacks $1" >&2
         exit 1
