@@ -52,10 +52,12 @@
         },
         {
             "name": "linux-asan",
-            "displayName": "Linux, gcc, RelWithDebInfo with AddressSanitizer",
+            "displayName": "Linux, gcc, RelWithDebInfo with AddressSanitizer and UndefinedBehaviorSanitizer",
             "inherits": "linux-gcc",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_C_FLAGS": "-fsanitize=undefined",
+                "CMAKE_CXX_FLAGS": "-fsanitize=undefined",
                 "ERICWTOOLS_ASAN": "YES"
             }
         }
