@@ -3,10 +3,11 @@
 #
 # Builds the CMake preset PRESET (every target in all: the libraries, tests and the kpc programs) and prints the number
 # of distinct warning lines in the build output, kept in build\PRESET\build-output.log. Then runs
-# build\PRESET\tests\tests.exe from build\PRESET, with --gtest_filter=GTEST_FILTER when given; GTEST_FILTER "none"
-# builds only. The pinned dependencies are fetched first by tools/kpc-fetch-deps.ps1, which does nothing when they are
-# up to date; KPC_DEPS names their folder, default %LOCALAPPDATA%\kpc-deps. The MSVC x64 environment must be set
-# already (cl, CMake and Ninja on PATH). Stops with an error on any failure.
+# build\PRESET\tests\tests.exe from build\PRESET, with --gtest_filter=GTEST_FILTER when given (a filter that selects no
+# test is a failure); GTEST_FILTER "none" builds only. The pinned dependencies are fetched first by
+# tools/kpc-fetch-deps.ps1, which does nothing when they are up to date; KPC_DEPS names their folder, default
+# %LOCALAPPDATA%\kpc-deps. The MSVC x64 environment must be set already (cl, CMake and Ninja on PATH). Stops with an
+# error on any failure.
 
 $ErrorActionPreference = 'Stop'
 
@@ -42,14 +43,18 @@ try {
 
     if ($filter -ne 'none') {
         Set-Location "build\$preset"
+        # the tests' output goes to the terminal and is kept, for the number of tests that ran
         if ($filter) {
-            & .\tests\tests.exe "--gtest_filter=$filter"
+            & .\tests\tests.exe "--gtest_filter=$filter" | Tee-Object -Variable output
         }
         else {
-            & .\tests\tests.exe
+            & .\tests\tests.exe | Tee-Object -Variable output
         }
         if ($LASTEXITCODE) {
             throw "kpc-build: ${preset}: the tests failed"
+        }
+        if ($filter -and -not ($output -match '^\[==========\] [1-9][0-9]* tests? from .* ran\.')) {
+            throw "kpc-build: ${preset}: the test filter $filter selected no test"
         }
     }
 }

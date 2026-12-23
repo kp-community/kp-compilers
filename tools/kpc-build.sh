@@ -3,9 +3,10 @@
 #
 # Builds the CMake preset PRESET (every target in all: the libraries, tests and the kpc programs) and prints the number
 # of distinct warning lines in the build output, kept in build/PRESET/build-output.log. Then runs
-# build/PRESET/tests/tests from build/PRESET, with --gtest_filter=GTEST_FILTER when given; GTEST_FILTER "none" builds
-# only. The pinned dependencies are fetched first by tools/kpc-fetch-deps.sh, which does nothing when they are up to
-# date; KPC_DEPS names their folder, default ~/.cache/kpc-deps. Exits non-zero on any failure.
+# build/PRESET/tests/tests from build/PRESET, with --gtest_filter=GTEST_FILTER when given (a filter that selects no test
+# is a failure); GTEST_FILTER "none" builds only. The pinned dependencies are fetched first by tools/kpc-fetch-deps.sh,
+# which does nothing when they are up to date; KPC_DEPS names their folder, default ~/.cache/kpc-deps. Exits non-zero on
+# any failure.
 
 set -eu
 
@@ -52,4 +53,17 @@ set --
 if [ -n "$filter" ]; then
     set -- --gtest_filter="$filter"
 fi
-./tests/tests "$@" || { echo "kpc-build: $preset: the tests failed" >&2; exit 1; }
+# the tests' output goes to the terminal and to a log, for the number of tests that ran
+{
+    ./tests/tests "$@" && echo 0 > tests-output.status || echo 1 > tests-output.status
+} | tee tests-output.log
+tested=$(cat tests-output.status)
+rm -f tests-output.status
+if [ "$tested" -ne 0 ]; then
+    echo "kpc-build: $preset: the tests failed" >&2
+    exit 1
+fi
+if [ -n "$filter" ] && ! grep -Eq '^\[==========\] [1-9][0-9]* tests? from .* ran\.' tests-output.log; then
+    echo "kpc-build: $preset: the test filter $filter selected no test" >&2
+    exit 1
+fi
