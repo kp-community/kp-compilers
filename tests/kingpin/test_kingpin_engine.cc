@@ -24,6 +24,8 @@
 
 #include <common/gamedef_kingpin.hh>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -34,14 +36,20 @@ class kingpinEngine : public kingpin_test
 {
 };
 
-// the numeric #defines of an engine file
-static std::map<std::string, uint64_t> engine_defines(const fs::path &file)
+// an engine file's text
+static std::string engine_text(const fs::path &file)
 {
     std::ifstream f(file);
     EXPECT_TRUE(f) << file;
     std::stringstream text;
     text << f.rdbuf();
-    const std::string source = text.str();
+    return text.str();
+}
+
+// the numeric #defines of an engine file
+static std::map<std::string, uint64_t> engine_defines(const fs::path &file)
+{
+    const std::string source = engine_text(file);
     std::map<std::string, uint64_t> defines;
     const std::regex define(R"(#define\s+(\w+)\s+(0x[0-9a-fA-F]+|[0-9]+)\b)");
     for (auto it = std::sregex_iterator(source.begin(), source.end(), define); it != std::sregex_iterator(); ++it) {
@@ -68,9 +76,24 @@ TEST_F(kingpinEngine, facts)
             engine_limits[name] = value;
         }
     }
-    // left out of the table: the renderer takes four times MAX_MAP_LIGHTING, and MAX_MAP_PORTALS counts no lump
+    // left out of the table: the renderer takes four times MAX_MAP_LIGHTING, and no loader reads MAX_MAP_PORTALS or
+    // MAX_MAP_ENTITIES
     engine_limits.erase("MAX_MAP_LIGHTING");
     engine_limits.erase("MAX_MAP_PORTALS");
+    engine_limits.erase("MAX_MAP_ENTITIES");
+    // the records the loaders keep for themselves: the box hull of CM_InitBoxHull (qcommon/cmodel.c), and one surface
+    // edge (ref_gl/gl_model.c)
+    const std::string cmodel = engine_text(engine / "qcommon" / "cmodel.c");
+    for (const auto &[name, reserve] : std::map<std::string, uint64_t>{
+             {"nodes", 6}, {"brushes", 1}, {"leafbrushes", 1}, {"brushsides", 6}, {"planes", 12}, {"leafs", 1}}) {
+        std::string macro = "MAX_MAP_" + name;
+        std::transform(macro.begin(), macro.end(), macro.begin(), [](unsigned char c) { return std::toupper(c); });
+        const std::string check = fmt::format("num{}+{} > {}", name, reserve, macro);
+        EXPECT_NE(cmodel.find(check), std::string::npos) << check;
+        engine_limits.at(macro) -= reserve;
+    }
+    EXPECT_NE(engine_text(engine / "ref_gl" / "gl_model.c").find("MAX_MAP_SURFEDGES - 1"), std::string::npos);
+    engine_limits.at("MAX_MAP_SURFEDGES") -= 1;
     std::map<std::string, uint64_t> compiler_limits;
     for (const kingpin::ibsp_limit_t &limit : kingpin::ibsp_limits()) {
         compiler_limits[limit.name] = limit.limit;
@@ -97,11 +120,8 @@ TEST_F(kingpinEngine, facts)
     }
 
     // the base folder (qcommon/qcommon.h)
-    std::ifstream f(engine / "qcommon" / "qcommon.h");
-    std::stringstream text;
-    text << f.rdbuf();
     std::smatch m;
-    const std::string qcommon = text.str();
+    const std::string qcommon = engine_text(engine / "qcommon" / "qcommon.h");
     ASSERT_TRUE(std::regex_search(qcommon, m, std::regex(R"(#define\s+BASEDIRNAME\s+"([^"]*)\")")));
     EXPECT_EQ(m[1], gamedef_kingpin.default_base_dir);
 }

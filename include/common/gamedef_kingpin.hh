@@ -92,8 +92,9 @@ contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base);
 struct ibsp_limit_t
 {
     const char *name; // the engine's macro name, e.g. "MAX_MAP_BRUSHES"
-    int lump; // Q2_LUMP_* the count comes from, or -1 for MAX_MAP_ENTITIES (counted in the entity text)
-    size_t limit; // records (bytes for MAX_MAP_ENTSTRING: the lump as stored, terminator included)
+    int lump; // Q2_LUMP_* the count comes from
+    size_t limit; // the most records the engine loads (bytes for MAX_MAP_ENTSTRING: the lump as stored, terminator
+                  // included)
 };
 std::span<const ibsp_limit_t> ibsp_limits();
 // One loud warning per limit the written file exceeds (name, count, limit, "Kingpin will not load this map"); never

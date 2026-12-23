@@ -36,13 +36,12 @@ TEST_F(kingpinLimits, table)
         int lump;
         size_t limit;
     };
-    const expected_t expected[] = {{"MAX_MAP_MODELS", 13, 1024}, {"MAX_MAP_BRUSHES", 14, 8192},
-        {"MAX_MAP_ENTITIES", -1, 2048}, {"MAX_MAP_ENTSTRING", 0, 0x40000}, {"MAX_MAP_TEXINFO", 5, 8192},
-        {"MAX_MAP_AREAS", 17, 256}, {"MAX_MAP_AREAPORTALS", 18, 1024}, {"MAX_MAP_PLANES", 1, 65536},
-        {"MAX_MAP_NODES", 4, 65536}, {"MAX_MAP_BRUSHSIDES", 15, 65536}, {"MAX_MAP_LEAFS", 8, 65536},
-        {"MAX_MAP_VERTS", 2, 65536}, {"MAX_MAP_FACES", 6, 65536}, {"MAX_MAP_LEAFFACES", 9, 65536},
-        {"MAX_MAP_LEAFBRUSHES", 10, 65536}, {"MAX_MAP_EDGES", 11, 128000}, {"MAX_MAP_SURFEDGES", 12, 256000},
-        {"MAX_MAP_VISIBILITY", 3, 0x100000}};
+    const expected_t expected[] = {{"MAX_MAP_MODELS", 13, 1024}, {"MAX_MAP_BRUSHES", 14, 8191},
+        {"MAX_MAP_ENTSTRING", 0, 0x40000}, {"MAX_MAP_TEXINFO", 5, 8192}, {"MAX_MAP_AREAS", 17, 256},
+        {"MAX_MAP_AREAPORTALS", 18, 1024}, {"MAX_MAP_PLANES", 1, 65524}, {"MAX_MAP_NODES", 4, 65530},
+        {"MAX_MAP_BRUSHSIDES", 15, 65530}, {"MAX_MAP_LEAFS", 8, 65535}, {"MAX_MAP_VERTS", 2, 65536},
+        {"MAX_MAP_FACES", 6, 65536}, {"MAX_MAP_LEAFFACES", 9, 65536}, {"MAX_MAP_LEAFBRUSHES", 10, 65535},
+        {"MAX_MAP_EDGES", 11, 128000}, {"MAX_MAP_SURFEDGES", 12, 255999}, {"MAX_MAP_VISIBILITY", 3, 0x100000}};
 
     const auto limits = kingpin::ibsp_limits();
     ASSERT_EQ(limits.size(), std::size(expected));
@@ -72,22 +71,13 @@ static std::string point_entities(int n, const std::string &keys = {})
     return text;
 }
 
+// no loader of the engine counts entities: 2,049 compile with no limit warning
 TEST_F(kingpinLimits, entities)
 {
     // worldspawn, the player start, the light and the point entities
-    {
-        SCOPED_TRACE("2048 entities");
-        const auto [bsp, data] = compile_text("entities_2048.map", KingpinRoomMap({}, point_entities(2045)));
-        EXPECT_EQ(EntData_Parse(data).size(), 2048);
-        EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
-    }
-    {
-        SCOPED_TRACE("2049 entities");
-        const auto [bsp, data] = compile_text("entities_2049.map", KingpinRoomMap({}, point_entities(2046)));
-        EXPECT_EQ(EntData_Parse(data).size(), 2049);
-        EXPECT_EQ(KingpinLogCount("MAX_MAP_ENTITIES"), 1);
-        EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 1);
-    }
+    const auto [bsp, data] = compile_text("entities_2049.map", KingpinRoomMap({}, point_entities(2046)));
+    EXPECT_EQ(EntData_Parse(data).size(), 2049);
+    EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
 }
 
 // the entity lump as stored, its terminator included
@@ -112,7 +102,6 @@ TEST_F(kingpinLimits, entityLump)
         SCOPED_TRACE(target);
         ASSERT_EQ(lump_size(count, pad + target - 0x40000), target);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_ENTSTRING"), target > 0x40000 ? 1 : 0);
-        EXPECT_EQ(KingpinLogCount("MAX_MAP_ENTITIES"), 0);
     }
 }
 
@@ -221,17 +210,17 @@ static std::string cubes(int n)
 
 TEST_F(kingpinLimits, brushes)
 {
-    // the room's six brushes and the cubes
+    // the room's six brushes and the cubes; the engine keeps one brush for itself
+    {
+        SCOPED_TRACE("8191 brushes");
+        const auto [bsp, data] = compile_text("brushes_8191.map", KingpinRoomMap(cubes(8185)));
+        EXPECT_EQ(data.dbrushes.size(), 8191);
+        EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
+    }
     {
         SCOPED_TRACE("8192 brushes");
         const auto [bsp, data] = compile_text("brushes_8192.map", KingpinRoomMap(cubes(8186)));
         EXPECT_EQ(data.dbrushes.size(), 8192);
-        EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
-    }
-    {
-        SCOPED_TRACE("8193 brushes");
-        const auto [bsp, data] = compile_text("brushes_8193.map", KingpinRoomMap(cubes(8187)));
-        EXPECT_EQ(data.dbrushes.size(), 8193);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_BRUSHES"), 1);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 1);
     }

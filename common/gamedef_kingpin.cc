@@ -183,26 +183,28 @@ contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base)
 
 std::span<const ibsp_limit_t> ibsp_limits()
 {
-    // qcommon/qfiles.h; MAX_MAP_LIGHTING is left out (the renderer takes four times as much) and MAX_MAP_PORTALS
-    // counts no lump
+    // The engine's MAX_MAP_* (qcommon/qfiles.h), less what its loaders keep for themselves: CM_InitBoxHull
+    // (qcommon/cmodel.c:860-866, run at every map load) needs room for 6 nodes, 1 brush, 1 leaf brush, 6 brush sides,
+    // 12 planes and 1 leaf, and the renderer takes at most MAX_MAP_SURFEDGES - 1 surface edges
+    // (ref_gl/gl_model.c:1277). MAX_MAP_LIGHTING is left out (the renderer takes four times as much), as are
+    // MAX_MAP_PORTALS and MAX_MAP_ENTITIES, which no loader reads.
     static constexpr ibsp_limit_t limits[] = {
         {"MAX_MAP_MODELS", Q2_LUMP_MODELS, 1024},
-        {"MAX_MAP_BRUSHES", Q2_LUMP_BRUSHES, 8192},
-        {"MAX_MAP_ENTITIES", -1, 2048},
+        {"MAX_MAP_BRUSHES", Q2_LUMP_BRUSHES, 8192 - 1},
         {"MAX_MAP_ENTSTRING", Q2_LUMP_ENTITIES, 0x40000},
         {"MAX_MAP_TEXINFO", Q2_LUMP_TEXINFO, 8192},
         {"MAX_MAP_AREAS", Q2_LUMP_AREAS, 256},
         {"MAX_MAP_AREAPORTALS", Q2_LUMP_AREAPORTALS, 1024},
-        {"MAX_MAP_PLANES", Q2_LUMP_PLANES, 65536},
-        {"MAX_MAP_NODES", Q2_LUMP_NODES, 65536},
-        {"MAX_MAP_BRUSHSIDES", Q2_LUMP_BRUSHSIDES, 65536},
-        {"MAX_MAP_LEAFS", Q2_LUMP_LEAFS, 65536},
+        {"MAX_MAP_PLANES", Q2_LUMP_PLANES, 65536 - 12},
+        {"MAX_MAP_NODES", Q2_LUMP_NODES, 65536 - 6},
+        {"MAX_MAP_BRUSHSIDES", Q2_LUMP_BRUSHSIDES, 65536 - 6},
+        {"MAX_MAP_LEAFS", Q2_LUMP_LEAFS, 65536 - 1},
         {"MAX_MAP_VERTS", Q2_LUMP_VERTEXES, 65536},
         {"MAX_MAP_FACES", Q2_LUMP_FACES, 65536},
         {"MAX_MAP_LEAFFACES", Q2_LUMP_LEAFFACES, 65536},
-        {"MAX_MAP_LEAFBRUSHES", Q2_LUMP_LEAFBRUSHES, 65536},
+        {"MAX_MAP_LEAFBRUSHES", Q2_LUMP_LEAFBRUSHES, 65536 - 1},
         {"MAX_MAP_EDGES", Q2_LUMP_EDGES, 128000},
-        {"MAX_MAP_SURFEDGES", Q2_LUMP_SURFEDGES, 256000},
+        {"MAX_MAP_SURFEDGES", Q2_LUMP_SURFEDGES, 256000 - 1},
         {"MAX_MAP_VISIBILITY", Q2_LUMP_VISIBILITY, 0x100000},
     };
     return limits;
