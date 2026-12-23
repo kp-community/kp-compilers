@@ -1591,13 +1591,13 @@ static mapbrush_t ParseBrush(const mapfile::brush_t &in, mapentity_t &entity, te
     }
 
     // check for region/antiregion brushes
-    if (is_antiregion) {
+    if (is_antiregion && qbsp_options.target_game != &gamedef_kingpin) {
         if (!map.is_world_entity(entity)) {
             FError("Region brush at {} isn't part of the world entity", in.location);
         }
 
         map.antiregions.push_back(CloneBrush(brush, true));
-    } else if (is_region) {
+    } else if (is_region && qbsp_options.target_game != &gamedef_kingpin) {
         if (!map.is_world_entity(entity)) {
             FError("Region brush at {} isn't part of the world entity", in.location);
         }
