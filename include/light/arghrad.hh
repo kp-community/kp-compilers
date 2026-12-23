@@ -1,0 +1,47 @@
+/*  Copyright (C) 2026 The Community Kingpin contributors
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+
+    See file, 'COPYING', for details.
+*/
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct mbsp_t;
+class light_t;
+
+// kpc-light: Kingpin's default arguments, then the mapper's; ArghRad's and Kingpin's own options (-classic, -noextra,
+// -nocurve, -gamedir, ...) become upstream's or are noted once and dropped; then light_main
+int kpc_light_main(const std::vector<std::string> &args);
+
+namespace kingpin
+{
+// LoadEntities, after the worldspawn keys: ArghRad's worldspawn keys, then light_defaults; one warning per mis-cased
+// light or worldspawn key (with its count). Nothing for other games.
+void light_worldspawn(const mbsp_t *bsp);
+// Kingpin's light defaults as game defaults (a worldspawn key or an option wins), or -classic's
+void light_defaults(const mbsp_t *bsp);
+// LoadEntities, after a light's own keys: ArghRad's meanings of its keys. Nothing for other games.
+void light_entity(const mbsp_t *bsp, light_t &light);
+// the surface flag whose faces the trace alpha-tests: Kingpin's SURF_ALPHA, Quake II's ALPHATEST for other games
+int32_t alphatest_flag(const mbsp_t *bsp);
+// whether a sky face lets the sun through only with LIGHT and a nonzero value: always for Kingpin, else
+// -arghradcompat
+bool sky_needs_light(const mbsp_t *bsp);
+} // namespace kingpin

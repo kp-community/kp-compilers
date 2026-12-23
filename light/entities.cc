@@ -27,6 +27,7 @@
 #include <common/cmdlib.hh>
 #include <common/parser.hh>
 
+#include <light/arghrad.hh>
 #include <light/write.hh>
 #include <light/trace.hh>
 #include <light/trace_embree.hh>
@@ -942,6 +943,7 @@ void LoadEntities(const settings::worldspawn_keys &cfg, const mbsp_t *bsp)
         }
     }
 
+    kingpin::light_worldspawn(bsp);
     /* apply side effects of settings (in particular "dirt") */
     FixupGlobalSettings();
     // NOTE: cfg is not valid until now.
@@ -1029,6 +1031,7 @@ void LoadEntities(const settings::worldspawn_keys &cfg, const mbsp_t *bsp)
 
             // populate settings
             entity->set_settings(*entity->epairs, settings::source::MAP);
+            kingpin::light_entity(bsp, *entity);
 
             if (entity->mangle.is_changed()) {
                 entity->spotvec = qv::vec_from_mangle(entity->mangle.value());
