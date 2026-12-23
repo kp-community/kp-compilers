@@ -21,27 +21,233 @@
 
 #include <light/light.hh>
 #include <common/bspfile.hh>
+#include <common/bsputils.hh>
 #include <common/gamedef_kingpin.hh>
+#include <common/log.hh>
+
+#include <cmath>
+#include <set>
+#include <string_view>
+
+namespace
+{
+// Kingpin's light defaults. The values marked "calibrated" are starting values, calibrated against the original tools'
+// output on kp_light_room.map.
+constexpr int32_t default_extra = 2;
+constexpr int32_t default_bounces = 8;
+constexpr float default_bouncescale = 0.85f; // calibrated
+constexpr float default_bouncecolorscale = 0.5f;
+constexpr float default_dirtscale = 0.75f; // calibrated
+constexpr float default_dirtdepth = 128.f;
+constexpr float default_dirtangle = 88.f;
+constexpr float default_surflightscale = 0.65f; // calibrated
+constexpr float default_surflightskyscale = 0.65f; // calibrated
+// the brightest luxel byte
+constexpr float default_max_luxel = 196.f;
+// upstream's maxlight clamps at twice its value in luxel bytes (write.cc), its Quake II minlight adds 128 per unit
+// (ltface.cc)
+constexpr float maxlight_per_luxel = 0.5f;
+constexpr float minlight_per_luxel = 1.f / 128.f;
+// the original light's options count in units of 128 luxel bytes, their "a" forms in luxel bytes, and every minimum
+// adds (observed from the original tools' output)
+constexpr float luxels_per_unit = 128.f;
+
+// the options Kingpin's own switches set; afresh on every kpc_light_main call
+struct light_switches_t
+{
+    bool classic = false;
+    bool noextra = false;
+};
+light_switches_t switches;
+
+enum class argument_t
+{
+    none,
+    number,
+    folder
+};
+
+enum class note_t
+{
+    none,
+    // the original light's output changed with it
+    warning,
+    // it did nothing visible in the original light either
+    plain
+};
+
+// one of the original light's options, or Kingpin's own: what kpc-light makes of it
+struct option_t
+{
+    std::string_view name;
+    argument_t argument;
+    // upstream's arguments it becomes; "#" is the option's argument (times scale, for a number)
+    std::vector<std::string_view> becomes;
+    note_t note = note_t::none;
+    bool light_switches_t::*sets = nullptr;
+    float scale = 1.f;
+};
+
+const std::vector<option_t> &options()
+{
+    static const std::vector<option_t> table{
+        {"-classic", argument_t::none, {}, note_t::none, &light_switches_t::classic},
+        {"-noextra", argument_t::none, {}, note_t::none, &light_switches_t::noextra},
+        {"-nocurve", argument_t::none, {"-phong", "0"}},
+        {"-chop", argument_t::number, {"-bouncelightsubdivision", "#"}},
+        {"-ambient", argument_t::number, {"-minlight", "#", "-addmin", "1"}, note_t::none, nullptr,
+            luxels_per_unit * minlight_per_luxel},
+        {"-ambienta", argument_t::number, {"-minlight", "#", "-addmin", "1"}, note_t::none, nullptr,
+            minlight_per_luxel},
+        {"-minlight", argument_t::number, {"-minlight", "#", "-addmin", "1"}, note_t::none, nullptr,
+            luxels_per_unit * minlight_per_luxel},
+        {"-minlighta", argument_t::number, {"-minlight", "#", "-addmin", "1"}, note_t::none, nullptr,
+            minlight_per_luxel},
+        {"-maxlight", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr,
+            luxels_per_unit * maxlight_per_luxel},
+        {"-maxlighta", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr, maxlight_per_luxel},
+        {"-gamedir", argument_t::folder, {"-basedir", "#"}},
+        {"-moddir", argument_t::folder, {"-gamedir", "#"}},
+        {"-nominlimit", argument_t::none, {}, note_t::plain},
+        {"-nostopbleed", argument_t::none, {}, note_t::plain},
+        {"-nosplotchfix", argument_t::none, {}, note_t::plain},
+        {"-chopsky", argument_t::number, {}, note_t::plain},
+        {"-chopwarp", argument_t::number, {}, note_t::plain},
+        {"-chopcurve", argument_t::number, {}, note_t::plain},
+        {"-nocoloru", argument_t::none, {}, note_t::plain},
+        {"-dump", argument_t::none, {}, note_t::plain},
+        {"-glview", argument_t::none, {}, note_t::plain},
+        {"-nopvs", argument_t::none, {}, note_t::plain},
+        {"-nocolor", argument_t::none, {}, note_t::warning},
+        {"-scale", argument_t::number, {}, note_t::warning},
+        {"-direct", argument_t::number, {}, note_t::warning},
+        {"-entity", argument_t::number, {}, note_t::warning},
+        {"-onlybounce", argument_t::none, {}, note_t::warning},
+        {"-nobmodlight", argument_t::none, {}, note_t::warning},
+    };
+    return table;
+}
+
+const option_t *find_option(std::string_view name)
+{
+    for (const option_t &option : options()) {
+        if (option.name == name) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+// the option's argument as upstream takes it; a number that does not parse is refused
+std::string option_argument(const option_t &option, const std::string &text)
+{
+    if (option.argument == argument_t::folder) {
+        return text;
+    }
+    char *end = nullptr;
+    const double number = std::strtod(text.c_str(), &end);
+    if (text.empty() || *end != '\0' || !std::isfinite(number)) {
+        FError("{} needs a number, not \"{}\"", option.name, text);
+    }
+    return option.scale == 1.f ? text : fmt::format("{}", number * option.scale);
+}
+
+// a face that lets the sun through: SKY and LIGHT with a value
+bool lit_sky_face(const mbsp_t *bsp)
+{
+    for (const mface_t &face : bsp->dfaces) {
+        const mtexinfo_t *texinfo = Face_Texinfo(bsp, &face);
+        if (texinfo && (texinfo->flags.native_q2 & Q2_SURF_SKY) && (texinfo->flags.native_q2 & Q2_SURF_LIGHT) &&
+            texinfo->value != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
 
 int kpc_light_main(const std::vector<std::string> &args)
 {
+    switches = {};
+    std::set<std::string_view> noted;
     std::vector<std::string> all = kingpin::default_args("kpc-light");
     all.insert(all.begin(), "kpc-light");
-    all.insert(all.end(), args.begin(), args.end());
+    for (size_t i = 0; i < args.size(); i++) {
+        const option_t *option = find_option(args[i]);
+        if (!option) {
+            all.push_back(args[i]);
+            continue;
+        }
+        std::string argument;
+        if (option->argument != argument_t::none) {
+            if (i + 1 == args.size()) {
+                FError("{} needs {}", option->name, option->argument == argument_t::number ? "a number" : "a folder");
+            }
+            argument = option_argument(*option, args[++i]);
+        }
+        if (option->sets) {
+            switches.*(option->sets) = true;
+        }
+        for (std::string_view token : option->becomes) {
+            all.emplace_back(token == "#" ? std::string_view(argument) : token);
+        }
+        if (option->note != note_t::none && noted.insert(option->name).second) {
+            logging::print(
+                "{}{} has no effect in kpc-light\n", option->note == note_t::warning ? "WARNING: " : "", option->name);
+        }
+    }
     return light_main(all);
 }
 
 namespace kingpin
 {
-void light_defaults(const mbsp_t *bsp) { }
+void light_defaults(const mbsp_t *bsp)
+{
+    if (bsp->loadversion->game != &gamedef_kingpin) {
+        return;
+    }
+    constexpr settings::source game = settings::source::GAME_TARGET;
+    const bool classic = switches.classic;
+    if (!classic && !switches.noextra) {
+        light_options.extra.set_value(default_extra, game);
+    }
+    light_options.bounce.set_value(default_bounces, game);
+    light_options.bouncescale.set_value(default_bouncescale, game);
+    light_options.bouncecolorscale.set_value(classic ? 0.f : default_bouncecolorscale, game);
+    light_options.bouncestyled.set_value(!classic, game);
+    light_options.dirt.set_value(!classic, game);
+    light_options.dirtmode.set_value(0.f, game);
+    light_options.dirtscale.set_value(default_dirtscale, game);
+    light_options.dirtdepth.set_value(default_dirtdepth, game);
+    light_options.dirtangle.set_value(default_dirtangle, game);
+    light_options.surflightscale.set_value(default_surflightscale, game);
+    light_options.surflightskyscale.set_value(default_surflightskyscale, game);
+    light_options.maxlight.set_value(default_max_luxel * maxlight_per_luxel, game);
+    if (classic) {
+        light_options.surflight_minlight_scale.set_value(0.f, game);
+        // the original light's surface lights are white, whatever the texture
+        for (size_t i = 0; i < bsp->texinfo.size(); i++) {
+            surfflags_t &flags = extended_texinfo_flags[i];
+            if ((bsp->texinfo[i].flags.native_q2 & Q2_SURF_LIGHT) && !flags.surflight_color) {
+                flags.surflight_color = qvec3b{255, 255, 255};
+            }
+        }
+    }
+
+    const bool sun = light_options.sunlight.value() != 0 || light_options.sun2.value() != 0 ||
+                     light_options.sunlight2.value() != 0 || light_options.sunlight3.value() != 0;
+    if (sun && !lit_sky_face(bsp)) {
+        logging::print("WARNING: the sun keys light nothing: no sky face has LIGHT and a value\n");
+    }
+}
 
 int32_t alphatest_flag(const mbsp_t *bsp)
 {
-    return Q2_SURF_ALPHATEST;
+    return bsp->loadversion->game == &gamedef_kingpin ? KP_SURF_ALPHA : Q2_SURF_ALPHATEST;
 }
 
 bool sky_needs_light(const mbsp_t *bsp)
 {
-    return light_options.arghradcompat.value();
+    return bsp->loadversion->game == &gamedef_kingpin || light_options.arghradcompat.value();
 }
 } // namespace kingpin
