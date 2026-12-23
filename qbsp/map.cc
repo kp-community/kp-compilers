@@ -2271,8 +2271,9 @@ void ProcessMapBrushes()
                 }
             }
 
-            // engines start a face's texture bounds at 999999 and -99999, so a side whose texture coordinates are far
-            // from zero is moved back by whole texture sizes (the texture wraps, so it looks the same)
+            // engines start a face's texture bounds at 999999 and -99999, so a side whose texture coordinates pass one
+            // of them is moved back by whole texture sizes (the texture wraps, so it looks the same); a size that is
+            // not known moves it by multiples of 921600, a multiple of 96, 240, 640, 800 and every power of two to 4096
             for (auto &brush : entity.mapbrushes) {
                 for (auto &f : brush.faces) {
                     maptexinfo_t texInfoNew = f.get_texinfo();
@@ -2284,10 +2285,10 @@ void ProcessMapBrushes()
                             lo = std::min(lo, v);
                             hi = std::max(hi, v);
                         }
-                        if (lo < -32768 || hi > 32768) {
+                        if ((lo < -99999 || hi > 999999) && std::isfinite(lo + hi)) {
                             const auto &meta = map.load_image_meta(f.texname);
                             const double size =
-                                meta && meta->width && meta->height ? (i ? meta->height : meta->width) : 4096;
+                                meta && meta->width && meta->height ? (i ? meta->height : meta->width) : 921600;
                             const double shift = std::floor((lo + hi) / 2 / size) * size;
                             texInfoNew.vecs.at(i, 3) -= shift;
                             moved |= shift != 0;
