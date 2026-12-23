@@ -193,6 +193,19 @@ bool brush_side_t::parse_quark_comment(parser_t &parser)
     return true;
 }
 
+// a Quake 2 contents, flags or value token: 32 bits written signed or unsigned, so -2147483648 to 4294967295
+static int32_t parse_q2_surface_value(const parser_t &parser)
+{
+    try {
+        if (const long long value = std::stoll(parser.token); value >= INT32_MIN && value <= UINT32_MAX) {
+            return static_cast<int32_t>(value);
+        }
+    } catch (const std::logic_error &) {
+        // not a number, or beyond 64 bits
+    }
+    FError("{}: \"{}\" is not a 32-bit number", parser.location, parser.token);
+}
+
 void brush_side_t::parse_extended_texinfo(parser_t &parser)
 {
     if (!parse_quark_comment(parser)) {
@@ -200,13 +213,13 @@ void brush_side_t::parse_extended_texinfo(parser_t &parser)
         if (parser.parse_token(PARSE_OPTIONAL)) {
             texinfo_quake2_t q2_info;
 
-            q2_info.contents = std::stoi(parser.token);
+            q2_info.contents = parse_q2_surface_value(parser);
 
             if (parser.parse_token(PARSE_OPTIONAL)) {
-                q2_info.flags = std::stoi(parser.token);
+                q2_info.flags = parse_q2_surface_value(parser);
             }
             if (parser.parse_token(PARSE_OPTIONAL)) {
-                q2_info.value = std::stoi(parser.token);
+                q2_info.value = parse_q2_surface_value(parser);
             }
 
             extended_info = q2_info;
