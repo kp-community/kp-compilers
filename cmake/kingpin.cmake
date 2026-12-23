@@ -43,3 +43,18 @@ if (NOT EMBREE_TBB_DLL STREQUAL EMBREE_TBB_DLL-NOTFOUND)
 endif()
 copy_mingw_dlls(kpc-light)
 add_loader_path_to_rpath(kpc-light)
+
+# Kingpin's sources are built with the engine's warning set (its cmake/compiler.cmake)
+if (MSVC)
+	set(KPC_WARNINGS /W3 /wd4244 /wd4305 /wd4018 /wd4996 /wd4267)
+else()
+	set(KPC_WARNINGS -Wall -Wextra -Wno-sign-compare -Wno-unused-parameter -Wno-missing-field-initializers
+		-Wno-missing-braces)
+endif()
+set_source_files_properties(qbsp/kpc_bsp.cc vis/kpc_vis.cc light/kpc_light.cc PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
+
+# Kingpin's sources in upstream's libraries
+target_sources(common PRIVATE common/gamedef_kingpin.cc include/common/gamedef_kingpin.hh)
+set_source_files_properties(common/gamedef_kingpin.cc TARGET_DIRECTORY common PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
+# images above 8192 pixels per side are refused before they are decoded
+target_compile_definitions(common PRIVATE STBI_MAX_DIMENSIONS=8192)

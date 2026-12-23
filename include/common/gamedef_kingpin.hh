@@ -1,0 +1,109 @@
+/*  Copyright (C) 2026 The Community Kingpin contributors
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+
+    See file, 'COPYING', for details.
+*/
+
+#pragma once
+
+#include <common/bspfile.hh>
+#include <common/imglib.hh>
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Kingpin's contents and surface bits beyond Quake II's (game/q_shared.h)
+enum kp_contents_t : int32_t
+{
+    KP_CONTENTS_ALPHA = nth_bit(7), // a see-through brush (fence, grate); Kingpin's last visible contents
+};
+enum kp_surf_flags_t : int32_t
+{
+    KP_SURF_ALPHA = nth_bit(12), // the faces of a see-through brush
+    KP_SURF_UNNAMED_13 = nth_bit(13), // any face with this flag adds contents bit 30 to its brush (observed from the
+                                      // original tools' output); no name in the engine
+};
+// Kingpin's contents bits 13 and 14 have no meaning: kept as plain bits in two internal bits upstream leaves unnamed
+constexpr contents_int_t KP_CFLAG_CONTENTS_13 = nth_bit<uint64_t>(38);
+constexpr contents_int_t KP_CFLAG_CONTENTS_14 = nth_bit<uint64_t>(39);
+
+// Kingpin's game: Quake II's (bspver_q2.game), forwarded, except where Kingpin's rules differ.
+struct gamedef_kingpin_t : public gamedef_t
+{
+    gamedef_kingpin_t();
+
+    // Kingpin's own
+    int32_t surfflags_from_string(std::string_view str) const override;
+    int32_t contents_from_string(std::string_view str) const override;
+    contentflags_t create_contents_from_native(int32_t native) const override;
+    int32_t contents_to_native(contentflags_t contents) const override;
+    contentflags_t face_get_contents(
+        const std::string &texname, const surfflags_t &flags, contentflags_t contents, bool transwater) const override;
+
+    // Quake II's
+    bool surf_is_lightmapped(
+        const surfflags_t &flags, const char *texname, bool light_nodraw, bool lightgrid_enabled) const override;
+    bool surf_is_emissive(const surfflags_t &flags, const char *texname) const override;
+    bool surf_is_subdivided(const surfflags_t &flags) const override;
+    bool surfflags_are_valid(const surfflags_t &flags) const override;
+    bool surfflags_may_phong(const surfflags_t &a, const surfflags_t &b) const override;
+    contentflags_t contents_remap_for_export(contentflags_t contents, remap_type_t type) const override;
+    std::span<const aabb3d> get_hull_sizes() const override;
+    void init_filesystem(const fs::path &source, const settings::common_settings &settings) const override;
+    const std::vector<qvec3b> &get_default_palette() const override;
+    size_t max_lightmaps() const override;
+};
+
+extern const gamedef_kingpin_t gamedef_kingpin;
+extern const bspversion_t bspver_kp; // IBSP 38, its own 19-entry lump table, game Kingpin, extended_limits nullptr
+
+namespace kingpin
+{
+// kpc-bsp, kpc-vis and kpc-light call set_default_game(true) first (the tests set it per test and clear it after).
+// While it is set, LoadBSPFile reads an IBSP 38 file as Kingpin's and refuses any other format.
+void set_default_game(bool kingpin);
+// The arguments the kpc programs put before the mapper's (a later argument overrides them): "-q2bsp -basedir <base>
+// -includeskip" for kpc-bsp, "-basedir <base>" for kpc-vis and kpc-light; <base> is gamedef_kingpin.default_base_dir.
+std::vector<std::string> default_args(std::string_view program);
+// LoadBSPFile: bspver_kp for bspver_q2 while Kingpin is the default game, any other format then refused.
+const bspversion_t *read_version(const bspversion_t *version);
+
+// The brush's contents from all its faces: base = what upstream took from the first non-empty face, any_face_flags =
+// the OR of every face's native surface flags.
+contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base);
+
+// Kingpin 1.21's IBSP limits: the engine's MAX_MAP_* (qcommon/qfiles.h), one entry per limit its loaders enforce.
+// kpc-bsp warns from it; the choice between IBSP and QBSP uses the same table.
+struct ibsp_limit_t
+{
+    const char *name; // the engine's macro name, e.g. "MAX_MAP_BRUSHES"
+    int lump; // Q2_LUMP_* the count comes from, or -1 for MAX_MAP_ENTITIES (counted in the entity text)
+    size_t limit; // records (bytes for MAX_MAP_ENTSTRING: the lump as stored, terminator included)
+};
+std::span<const ibsp_limit_t> ibsp_limits();
+// One loud warning per limit the written file exceeds (name, count, limit, "Kingpin will not load this map"); never
+// refuses.
+void check_ibsp_limits(const fs::path &bsp);
+
+// Where load_texture looks for a texture, in order: .tga, .png, .jpg
+std::vector<img::extension_info_t> texture_extensions();
+// -onlyents: the entity lump of the IBSP 38 file bsp becomes entities (the text, without its terminator) and the other
+// 18 lumps are copied as bytes; the header and every lump are checked against the file's size first, and a file that
+// fails is refused
+void replace_entity_lump(const fs::path &bsp, const std::string &entities);
+} // namespace kingpin
