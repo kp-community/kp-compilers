@@ -310,12 +310,16 @@ TEST_F(kingpinQbsp, subdivision240)
     }
 }
 
-// the engine's surface extents (bounds starting at 999999 and -99999, in floats) fit its 128 x 128 lightmap page
-// on every face, although one wall's texture offsets are -200000 and 1200000; an ordinary map gains no texinfo
+// the engine's surface extents (bounds starting at 999999 and -99999, in floats) fit its lightmap page on every face,
+// although the +x wall's texture offsets are -200003 and 1200007: qbsp moves them by whole widths and heights of its
+// 96 x 80 texture, and by multiples of 921600 for a texture it cannot find. Offsets past 32768 but inside the bounds
+// are kept, an offset that is not a finite number is left as the map has it, and an ordinary map gains no texinfo.
 TEST_F(kingpinQbsp, farTextureOffsets)
 {
     const auto [bsp, data] = KingpinCompile("kp_far_texture.map");
 
+    // the engine's page rule (GL_LightmapFits): w luxels wide and h high fit a 128 x 128 page
+    const auto fits_page = [](int w, int h) { return w > 0 && w < 128 && h > 0 && h <= 128; };
     for (const mface_t &face : data.dfaces) {
         const mtexinfo_t *texinfo = Face_Texinfo(&data, &face);
         int luxels[2];
@@ -329,9 +333,43 @@ TEST_F(kingpinQbsp, farTextureOffsets)
             }
             luxels[axis] = int(std::ceil(hi / 16) - std::floor(lo / 16)) + 1;
         }
-        EXPECT_LT(luxels[0], 128);
-        EXPECT_LE(luxels[1], 128);
+        EXPECT_TRUE(fits_page(luxels[0], luxels[1])) << luxels[0] << " x " << luxels[1] << " luxels";
     }
+
+    // the width goes with s, the height with t
+    const mtexinfo_t *far_wall = KingpinFaceTexinfo(data, {256, 128, 128}, {-1, 0, 0});
+    ASSERT_NE(far_wall, nullptr);
+    EXPECT_EQ(far_wall->vecs.row(0).xyz(), qvec3f(0, 1, 0));
+    EXPECT_EQ(far_wall->vecs.row(1).xyz(), qvec3f(0, 0, -1));
+    EXPECT_NE(far_wall->vecs.at(0, 3), -200003);
+    EXPECT_NE(far_wall->vecs.at(1, 3), 1200007);
+    EXPECT_EQ(std::fmod(far_wall->vecs.at(0, 3) + 200003, 96), 0);
+    EXPECT_EQ(std::fmod(far_wall->vecs.at(1, 3) - 1200007, 80), 0);
+
+    const mtexinfo_t *ceiling = KingpinFaceTexinfo(data, {128, 128, 256}, {0, 0, -1});
+    ASSERT_NE(ceiling, nullptr);
+    EXPECT_EQ(ceiling->vecs.at(0, 3), 50000);
+    EXPECT_EQ(ceiling->vecs.at(1, 3), -50000);
+
+    const fs::path missing_map = KingpinTestDir() / "far_missing.map";
+    KingpinWriteText(missing_map,
+        KingpinRoomMap(KingpinBox({240, 240, 0}, {272, 272, 128}, "kpc/far_missing -300001 1300003 0 1 1 0 0 0")));
+    const auto [missing_bsp, missing] = KingpinCompile(missing_map);
+    const mtexinfo_t *unknown = KingpinFaceTexinfo(missing, {240, 256, 64}, {-1, 0, 0});
+    ASSERT_NE(unknown, nullptr);
+    EXPECT_NE(unknown->vecs.at(0, 3), -300001);
+    EXPECT_NE(unknown->vecs.at(1, 3), 1300003);
+    EXPECT_EQ(std::fmod(unknown->vecs.at(0, 3) + 300001, 921600), 0);
+    EXPECT_EQ(std::fmod(unknown->vecs.at(1, 3) - 1300003, 921600), 0);
+
+    const fs::path infinite_map = KingpinTestDir() / "far_infinite.map";
+    KingpinWriteText(
+        infinite_map, KingpinRoomMap(KingpinBox({240, 240, 0}, {272, 272, 128}, "kpc/far inf -inf 0 1 1 0 0 0")));
+    const auto [infinite_bsp, infinite] = KingpinCompile(infinite_map);
+    const mtexinfo_t *kept = KingpinFaceTexinfo(infinite, {240, 256, 64}, {-1, 0, 0});
+    ASSERT_NE(kept, nullptr);
+    EXPECT_EQ(kept->vecs.at(0, 3), INFINITY);
+    EXPECT_EQ(kept->vecs.at(1, 3), -INFINITY);
 
     const auto [rooms_bsp, rooms] = KingpinCompile("kp_rooms.map");
     EXPECT_EQ(rooms.texinfo.size(), 27);
