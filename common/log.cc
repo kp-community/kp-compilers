@@ -131,6 +131,8 @@ void print(flag logflag, const char *str)
         return;
     }
 
+    print_mutex.lock();
+
     if (active_print_callback) {
         active_print_callback(logflag, str);
     }
@@ -148,8 +150,6 @@ void print(flag logflag, const char *str)
             style = fmt::fg(fmt::terminal_color::cyan);
         }
     }
-
-    print_mutex.lock();
 
     if (logflag != flag::PERCENT) {
         // log file, if open
