@@ -2,10 +2,10 @@
 # Usage: tools/kpc-build.sh PRESET [GTEST_FILTER]
 #
 # Builds the CMake preset PRESET (every target in all: the libraries, tests and the kpc programs) and prints the number
-# of warning lines in the build output, kept in build/PRESET/build-output.log. Then runs build/PRESET/tests/tests from
-# build/PRESET, with --gtest_filter=GTEST_FILTER when given; GTEST_FILTER "none" builds only. The pinned dependencies are
-# fetched first by tools/kpc-fetch-deps.sh, which does nothing when they are up to date; KPC_DEPS names their folder,
-# default ~/.cache/kpc-deps. Exits non-zero on any failure.
+# of distinct warning lines in the build output, kept in build/PRESET/build-output.log. Then runs
+# build/PRESET/tests/tests from build/PRESET, with --gtest_filter=GTEST_FILTER when given; GTEST_FILTER "none" builds
+# only. The pinned dependencies are fetched first by tools/kpc-fetch-deps.sh, which does nothing when they are up to
+# date; KPC_DEPS names their folder, default ~/.cache/kpc-deps. Exits non-zero on any failure.
 
 set -eu
 
@@ -21,7 +21,7 @@ KPC_DEPS="${KPC_DEPS:-$HOME/.cache/kpc-deps}"
 export KPC_DEPS
 tools/kpc-fetch-deps.sh
 
-cmake --preset "$preset"
+cmake --preset "$preset" || { echo "kpc-build: $preset: cmake --preset failed" >&2; exit 1; }
 
 # the build's output goes to the terminal and to the log; its exit status through a file, as sh has no pipefail
 log="build/$preset/build-output.log"
@@ -31,8 +31,8 @@ status="build/$preset/build-output.status"
 } | tee "$log"
 built=$(cat "$status")
 rm -f "$status"
-warnings=$(grep -c -E ': warning |warning C[0-9]|warning LNK|warning D[0-9]|: warning:' "$log" || true)
-echo "kpc-build: $preset: $warnings warning lines in the build output ($log)"
+warnings=$(grep -E ': warning[: ]|warning D[0-9]' "$log" | sort -u | wc -l)
+echo "kpc-build: $preset: $warnings distinct warning lines in the build output ($log)"
 if [ "$built" -ne 0 ]; then
     echo "kpc-build: $preset: the build failed" >&2
     exit 1
@@ -48,8 +48,8 @@ if [ "$preset" = linux-asan ]; then
     export ASAN_OPTIONS UBSAN_OPTIONS
 fi
 cd "build/$preset"
+set --
 if [ -n "$filter" ]; then
-    ./tests/tests --gtest_filter="$filter"
-else
-    ./tests/tests
+    set -- --gtest_filter="$filter"
 fi
+./tests/tests "$@" || { echo "kpc-build: $preset: the tests failed" >&2; exit 1; }
