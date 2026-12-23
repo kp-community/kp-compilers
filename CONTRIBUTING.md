@@ -82,3 +82,27 @@ CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, 
 - A change is built and tested with `win64-release` and `linux-clang`, as CI does on every push and pull request. The
   pre-release check, run by hand before a release, adds `linux-gcc` (every test) and `linux-asan` (Kingpin's tests
   under AddressSanitizer and UndefinedBehaviorSanitizer).
+
+## Release archive
+
+`cmake --build --preset PRESET --target kpc-archive` (after a build) installs the release into
+`build/PRESET/kp-compilers-VERSION-SYSTEM/` (VERSION from `git describe`, SYSTEM `windows-amd64` or `linux-x86_64`)
+and packs that folder beside it as a `.zip` on Windows, a `.tar.gz` on Linux. CI keeps each as the run's artifact. One
+flat folder:
+
+- `kpc-bsp`, `kpc-vis`, `kpc-light`, and the libraries they load: oneTBB's (`tbb12.dll`, `tbbmalloc.dll` on Windows;
+  `libtbb.so.12`, `libtbbmalloc.so.2` on Linux) and Embree's (`embree4.dll`; `libembree4.so.4`). The Linux programs
+  look for them beside themselves (run path `$ORIGIN`).
+- `README.md`, `THIRD-PARTY-NOTICES.md`, `COPYING` and `gpl_v3.txt` from the repository; `LICENSE-fmt.txt`,
+  `LICENSE-jsoncpp.txt`, `LICENSE-pareto.txt` from the submodules; `LICENSE-onetbb.txt` and
+  `third-party-programs-onetbb.txt` from oneTBB's release archive; `LICENSE-embree.txt` and
+  `third-party-programs-embree*.txt` from Embree's (its `doc/`). oneTBB's and Embree's `LICENSE` are the Apache 2.0
+  text.
+
+The rules are the install component `kpc` in `cmake/kingpin.cmake`; upstream's install rules and CPack configuration
+are not used. They take the libraries and licence texts from the pinned Embree and oneTBB archives in `KPC_DEPS`;
+with other copies of those libraries, configuring succeeds but `kpc-archive` stops at the first missing file.
+
+A release is published from a tagged commit that is in the public repository, so the commit in the archive's name can
+be fetched. A published release is the CI artifact of the tagged commit; local archives are for checking only (the
+programs carry the source paths of the build that made them).
