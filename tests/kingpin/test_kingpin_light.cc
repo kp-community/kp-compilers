@@ -256,6 +256,9 @@ TEST_F(kingpinLight, badNumber)
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-chop", "big"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "1x"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "-10"}), std::exception);
+    // upstream's 0 would not clamp at all
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlight", "0"}), std::exception);
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-maxlighta", "0"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-ambient", "1e300"}), std::exception);
     EXPECT_THROW(KingpinLight("kp_light_room.map", {"-chop"}), std::exception);
 }

@@ -94,6 +94,8 @@ struct option_t
     note_t note = note_t::none;
     bool light_switches_t::*sets = nullptr;
     float scale = 1.f;
+    // 0 refused: upstream's 0 means no clamp at all
+    bool above_zero = false;
 };
 
 const std::vector<option_t> &options()
@@ -112,8 +114,8 @@ const std::vector<option_t> &options()
         {"-minlighta", argument_t::number, {"-minlight", "#", "-addmin", "1"}, note_t::none, nullptr,
             minlight_per_luxel},
         {"-maxlight", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr,
-            luxels_per_unit * maxlight_per_luxel},
-        {"-maxlighta", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr, maxlight_per_luxel},
+            luxels_per_unit * maxlight_per_luxel, true},
+        {"-maxlighta", argument_t::number, {"-maxlight", "#"}, note_t::none, nullptr, maxlight_per_luxel, true},
         {"-gamedir", argument_t::folder, {"-basedir", "#"}},
         {"-moddir", argument_t::folder, {"-gamedir", "#"}},
         {"-nominlimit", argument_t::none, {}, note_t::plain},
@@ -150,7 +152,7 @@ const option_t *find_option(std::string_view name)
 constexpr double max_option_number = 65536;
 
 // the option's argument as upstream takes it; a number that does not parse, is negative or is above
-// max_option_number is refused
+// max_option_number is refused, and 0 for an option above_zero
 std::string option_argument(const option_t &option, const std::string &text)
 {
     if (option.argument == argument_t::folder) {
@@ -160,6 +162,9 @@ std::string option_argument(const option_t &option, const std::string &text)
     const double number = std::strtod(text.c_str(), &end);
     if (text.empty() || *end != '\0' || !(number >= 0 && number <= max_option_number)) {
         FError("{} needs a number from 0 to {}, not \"{}\"", option.name, max_option_number, text);
+    }
+    if (option.above_zero && number == 0) {
+        FError("{} needs a number above 0, not \"{}\"", option.name, text);
     }
     return option.scale == 1.f ? text : fmt::format("{}", number * option.scale);
 }
