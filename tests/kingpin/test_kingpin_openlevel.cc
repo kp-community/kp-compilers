@@ -24,6 +24,7 @@
 #include <common/bspfile_q2.hh>
 #include <common/gamedef_kingpin.hh>
 #include <common/openlevel.hh>
+#include <light/arghrad.hh>
 
 #include <gmock/gmock.h>
 
@@ -214,6 +215,24 @@ TEST_F(kingpinOpenLevel, settleIbspStop)
             testing::HasSubstr("MAX_MAP_VISIBILITY"))));
     EXPECT_EQ(KingpinReadFile(bsp), file);
     EXPECT_EQ(KingpinLogCount("NOTICE"), 0);
+}
+
+// kpc-light: a lit IBSP file past the limits is rewritten as QBSP with the notice; with -ibsp it stops and stays IBSP
+TEST_F(kingpinOpenLevel, lightSettles)
+{
+    const fs::path bsp = write_big_visibility();
+    const std::vector<std::string> args{"-noverbose", "-path", KingpinMapsDir().string(), bsp.string()};
+    std::vector<std::string> ibsp = args;
+    ibsp.insert(ibsp.end() - 1, "-ibsp");
+    EXPECT_THAT([&] { kpc_light_main(ibsp); },
+        refused("kp_rooms.bsp was written as IBSP and goes past Kingpin 1.21's limits"));
+    EXPECT_EQ(raw_lumps(bsp).first, uint32_t(Q2_BSPIDENT));
+    EXPECT_EQ(KingpinLogCount("NOTICE: "), 0);
+
+    EXPECT_EQ(kpc_light_main(args), 0);
+    EXPECT_EQ(raw_lumps(bsp).first, uint32_t(Q2_QBISMIDENT));
+    EXPECT_EQ(KingpinLogCount("NOTICE: "), 1);
+    EXPECT_EQ(KingpinLoad(bsp).loadversion, &bspver_kp_qbsp);
 }
 
 TEST_F(kingpinOpenLevel, settleTruncated)

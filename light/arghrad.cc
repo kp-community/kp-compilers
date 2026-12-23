@@ -24,6 +24,8 @@
 #include <common/bsputils.hh>
 #include <common/gamedef_kingpin.hh>
 #include <common/log.hh>
+#include <common/openlevel.hh>
+#include <common/settings.hh>
 
 #include <cmath>
 #include <set>
@@ -177,6 +179,12 @@ bool lit_sky_face(const mbsp_t *bsp)
 
 int kpc_light_main(const std::vector<std::string> &args)
 {
+    // registered into upstream's settings, which light_main resets
+    static const settings::setting_group kingpin_format{
+        "Kingpin map format", 0, settings::expected_source::commandline};
+    static settings::setting_bool ibsp{&light_options, "ibsp", false, &kingpin_format,
+        "stop instead of rewriting the map as QBSP when its entity text goes past Kingpin 1.21's limits"};
+
     switches = {};
     std::set<std::string_view> noted;
     std::vector<std::string> all = kingpin::default_args("kpc-light");
@@ -205,7 +213,12 @@ int kpc_light_main(const std::vector<std::string> &args)
                 "{}{} has no effect in kpc-light\n", option->note == note_t::warning ? "WARNING: " : "", option->name);
         }
     }
-    return light_main(all);
+    const int result = light_main(all);
+    if (result == 0 && !light_options.litonly.value()) {
+        // light rewrites the entity text, which can grow: an IBSP file no longer open to Kingpin 1.21 becomes QBSP
+        kingpin::settle_format(fs::path(light_options.sourceMap).replace_extension("bsp"), !ibsp.value());
+    }
+    return result;
 }
 
 namespace kingpin
