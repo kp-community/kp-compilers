@@ -42,12 +42,6 @@ Test maps and test textures are the project's own, each written for the rule it 
   folders; and, in commit messages, process labels and words about matching or sourcing. The script holds the exact
   patterns. Comments and messages say what the code does.
 
-## Default arguments of the kpc programs
-
-The kpc programs put default arguments before the mapper's: `-q2bsp -basedir main -includeskip` for `kpc-bsp`,
-`-basedir main` for `kpc-vis` and `kpc-light`. A later argument overrides them (for example `-basedir` or
-`-includeskip 0`). The settings summary each program prints lists them as given.
-
 ## Building and testing
 
 CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, MSVC), `linux-gcc`, `linux-clang`,
