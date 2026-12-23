@@ -10,6 +10,12 @@ that A shows both ways, B shows it (B may show more).
 
 The known differences are listed by name below (KNOWN) and printed apart, with what they leave out of a comparison.
 Exit 0 when nothing else differs, 1 when something does, 2 when a file cannot be read.
+
+    python -I tests/kingpin/tools/parity.py A.bsp B.bsp --light
+
+compares the lighting of two lit maps instead: for each group of faces (floor, walls and ceiling by their normal, and
+each texture) the mean RGB of the style-0 luxels of A and of B and their ratio B / A. It measures and exits 0; 2 when
+a file cannot be read.
 """
 import argparse
 import os
@@ -18,6 +24,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bspread  # noqa: E402
+import lightshot  # noqa: E402
 
 SURF_HINT_SKIP = 0x300
 CONTENTS_CLIP = 0x10000 | 0x20000       # CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP
@@ -45,6 +52,9 @@ KNOWN = {
     "original vis one-way pairs": "The original vis gives different results on the same portal file from run to run, "
                                   "sometimes showing a cluster from another but not the reverse. Pairs of points A "
                                   "shows only one way are left out of the visibility comparison.",
+    "the original light's Phong mark": "The original light sets bit 31 on the texinfos of faces it smooths (a value "
+                                       "without LIGHT); kpc-light keeps the map's flags. --light counts those texinfos "
+                                       "apart.",
 }
 
 
@@ -231,14 +241,65 @@ def compare(a, b, points):
     return report.differences
 
 
+SURF_LIGHT = 0x1
+PHONG_MARK = 0x80000000
+FLOOR = 0.7                             # the least normal z of a floor face (and -z of a ceiling face)
+
+
+def light_groups(bsp):
+    """for each group of faces (by normal, and by texture) the sum of the style-0 luxels' RGB and their count, and the
+    count of faces whose lightmap lies outside the lighting lump"""
+    groups, outside = {}, 0
+    for index, record in enumerate(bsp.faces):
+        face = lightshot.Face(bsp, index, record)
+        outside += face.outside
+        if face.lightmap is None:
+            continue
+        nz = face.normal[2]
+        side = "floor" if nz >= FLOOR else "ceiling" if nz <= -FLOOR else "walls"
+        sums = [sum(face.lightmap[k::3]) for k in range(3)]
+        for group in (side, f"texture {face.name}"):
+            total = groups.setdefault(group, [0, 0, 0, 0])
+            for k in range(3):
+                total[k] += sums[k]
+            total[3] += len(face.lightmap) // 3
+    return groups, outside
+
+
+def compare_light(a, b):
+    def phong_marks(bsp):
+        return sum(1 for t in bsp.texinfo if t.flags & PHONG_MARK and t.value and not t.flags & SURF_LIGHT)
+
+    def mean(total):
+        return [c / total[3] for c in total[:3]] if total and total[3] else None
+
+    (ga, outside_a), (gb, outside_b) = light_groups(a), light_groups(b)
+    print("light: mean RGB of the style-0 luxels of each face group; ratio B / A")
+    print(f"           {'group':24} {'luxels A':>8} {'luxels B':>8}  {'A':^17}  {'B':^17}  ratio")
+    order = ("floor", "walls", "ceiling")
+    for group in [g for g in order if g in ga or g in gb] + sorted((ga.keys() | gb.keys()) - set(order)):
+        ma, mb = mean(ga.get(group)), mean(gb.get(group))
+        show = [" ".join(f"{c:5.1f}" for c in m) if m else f"{'-':^17}" for m in (ma, mb)]
+        ratio = " ".join(f"{y / x:4.2f}" if x else "   -" for x, y in zip(ma, mb)) if ma and mb else "-"
+        print(f"           {group:24} {ga.get(group, [0] * 4)[3]:8} {gb.get(group, [0] * 4)[3]:8}  {show[0]}  "
+              f"{show[1]}  {ratio}")
+    print(f"           lightmaps outside the lighting lump: A {outside_a}, B {outside_b}")
+    Report.known("the original light's Phong mark", f"value-tagged texinfos with bit 31: A {phong_marks(a)}, "
+                 f"B {phong_marks(b)}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("a", help="the map the original compilers made")
     parser.add_argument("b", help="the map kpc-bsp and kpc-vis made")
     parser.add_argument("--points", type=int, default=10000, help="about how many grid points (default 10000)")
+    parser.add_argument("--light", action="store_true", help="compare the lighting of two lit maps instead")
     args = parser.parse_args()
     try:
         a, b = bspread.Bsp.read(args.a), bspread.Bsp.read(args.b)
+        if args.light:
+            return compare_light(a, b)
         if not a.models or not b.models:
             raise bspread.BspError("a map with no models")
         differences = compare(a, b, grid(a, max(args.points, 1)))
