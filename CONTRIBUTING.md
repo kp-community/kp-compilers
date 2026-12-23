@@ -45,6 +45,11 @@ The kpc programs put default arguments before the mapper's: `-q2bsp -basedir mai
 `-basedir main` for `kpc-vis` and `kpc-light`. A later argument overrides them (for example `-basedir` or
 `-includeskip 0`). The settings summary each program prints lists them as given.
 
+`kpc-bsp -onlyents` compiles the map into a folder beside the `.bsp` (`NAME-onlyents`, which must not exist) and
+replaces only the entity lump of the `.bsp`, keeping the other 18 lumps as they are. A map whose brush entities were
+added, removed or moved is refused with a message to compile it without `-onlyents`. Anything after the 19 lumps
+(upstream's BSPX lumps) is not kept.
+
 ## Building and testing
 
 CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, MSVC), `linux-gcc`, `linux-clang`,
@@ -58,6 +63,10 @@ CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, 
   `cmake --build --preset PRESET`. The presets read `KPC_DEPS`; without it, configuring fails.
 - The programs are written to the top of the build tree (`build/PRESET/kpc-bsp`, `kpc-vis`, `kpc-light`). Upstream's
   programs are built only when named as a target; lightpreview is not built.
+- `tests/kingpin/tools/engine_check.py` loads compiled maps with the engine's own loader programs (`kploader` and
+  `kpcmodel`, built from the engine's `tests/loaders` at `KPC_ENGINE_COMMIT` in `cmake/kpc_pins.cmake`) and checks what
+  they report against `bspread.py`. `tests/kingpin/tools/parity.py` compares two compiles of one map, the original
+  compilers' and kpc's, and prints its known differences apart. Python 3.10 or later.
 - A change is built and tested with `win64-release` and `linux-clang`, as CI does on every push and pull request. The
   pre-release check, run by hand before a release, adds `linux-gcc` (every test) and `linux-asan` (Kingpin's tests
   under AddressSanitizer and UndefinedBehaviorSanitizer).
