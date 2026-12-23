@@ -1,0 +1,328 @@
+/*  Copyright (C) 2026 The Community Kingpin contributors
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+
+    See file, 'COPYING', for details.
+*/
+
+// Kingpin's brush contents, surface flags and faces. The numbers are the contents and flags of Kingpin maps, as
+// observed from the original tools' output on the same maps.
+
+#include "kingpin_test.hh"
+
+#include <qbsp/qbsp.hh>
+#include <common/bsputils.hh>
+#include <common/entdata.h>
+
+#include <cmath>
+#include <fstream>
+#include <map>
+#include <set>
+#include <tuple>
+
+class kingpinQbsp : public kingpin_test
+{
+};
+
+// the brush of model in slot k has contents brush, and the leaf at its centre contents leaf
+static void expect_slot(const mbsp_t &bsp, int k, uint32_t brush, uint32_t leaf, int model = 0)
+{
+    const qvec3d centre = KingpinSlot(k);
+    const std::optional<int32_t> contents = KingpinBrushContents(bsp, centre, model);
+    ASSERT_TRUE(contents.has_value()) << "no brush in slot " << k;
+    EXPECT_EQ(fmt::format("{:#x}", uint32_t(*contents)), fmt::format("{:#x}", brush)) << "brush in slot " << k;
+    EXPECT_EQ(fmt::format("{:#x}", uint32_t(KingpinLeaf(bsp, centre, model)->contents)), fmt::format("{:#x}", leaf))
+        << "leaf in slot " << k;
+}
+
+// the texinfo of the top face of the brush in slot k
+static const mtexinfo_t *top_texinfo(const mbsp_t &bsp, int k, int model = 0)
+{
+    return KingpinFaceTexinfo(bsp, KingpinSlot(k) + qvec3d{0, 0, 64}, {0, 0, 1}, model);
+}
+
+// the warnings naming a face of the brush after the comment "// slot k:" in a map of testmaps/kingpin
+static size_t brush_warnings(const std::string &map, int k)
+{
+    std::ifstream f(KingpinMapsDir() / map);
+    const std::string marker = fmt::format("// slot {}:", k);
+    int n = 0;
+    for (std::string line; std::getline(f, line);) {
+        n++;
+        if (line.starts_with(marker)) {
+            break;
+        }
+    }
+    // the comment, "{", then the six faces
+    size_t warnings = 0;
+    for (int face = n + 2; face < n + 8; face++) {
+        warnings += KingpinLogCount(fmt::format("{}[line {}]: brush has multiple face contents", map, face));
+    }
+    return warnings;
+}
+
+TEST_F(kingpinQbsp, hintAndSkipFaces)
+{
+    const auto [bsp, data] = KingpinCompile("kp_hint_skip.map");
+
+    for (int k : {0, 1}) {
+        EXPECT_EQ(KingpinLeaf(data, KingpinSlot(k))->contents, 0) << k;
+    }
+    for (const mface_t &face : data.dfaces) {
+        EXPECT_EQ(Face_Texinfo(&data, &face)->flags.native_q2 & 0x300, 0);
+    }
+    // the texinfo is kept
+    bool hint = false, skip = false;
+    for (const mtexinfo_t &texinfo : data.texinfo) {
+        hint |= texinfo.flags.native_q2 == 0x100;
+        skip |= texinfo.flags.native_q2 == 0x200;
+    }
+    EXPECT_TRUE(hint);
+    EXPECT_TRUE(skip);
+}
+
+TEST_F(kingpinQbsp, contentsBitWithoutType)
+{
+    const auto [bsp, data] = KingpinCompile("kp_alpha.map");
+
+    expect_slot(data, 0, 0x81, 0x1);
+    expect_slot(data, 1, 0x101, 0x1);
+    expect_slot(data, 2, 0x401, 0x1);
+    expect_slot(data, 3, 0x1001, 0x1);
+    expect_slot(data, 4, 0x40001, 0x1);
+    expect_slot(data, 5, 0x800001, 0x1);
+    expect_slot(data, 6, 0x20000001, 0x1);
+}
+
+TEST_F(kingpinQbsp, alphaOnSolidBrushes)
+{
+    const auto [bsp, data] = KingpinCompile("kp_alpha.map");
+
+    for (int k : {7, 8, 9, 10, 11, 12, 14}) {
+        expect_slot(data, k, 0x10000082, 0x10000082);
+    }
+    expect_slot(data, 13, 0x18000082, 0x18000082);
+    // func_wall
+    expect_slot(data, 15, 0x10000082, 0x10000082, 1);
+}
+
+TEST_F(kingpinQbsp, alphaOrTransOnOneFace)
+{
+    const auto [bsp, data] = KingpinCompile("kp_alpha_mixed.map");
+
+    expect_slot(data, 0, 0x10000082, 0x10000082);
+    expect_slot(data, 1, 0x10000082, 0x10000082);
+    expect_slot(data, 2, 0x18000002, 0x18000002);
+    expect_slot(data, 3, 0x18000002, 0x18000002);
+
+    // upstream's warning names the brushes with TRANS33 on one face
+    EXPECT_EQ(brush_warnings("kp_alpha_mixed.map", 2), 1);
+    EXPECT_EQ(brush_warnings("kp_alpha_mixed.map", 3), 1);
+}
+
+TEST_F(kingpinQbsp, mapperTranslucentKept)
+{
+    const auto [bsp, data] = KingpinCompile("kp_alpha_mixed.map");
+
+    expect_slot(data, 4, 0x10000001, 0x1);
+    expect_slot(data, 5, 0x10000081, 0x1);
+}
+
+TEST_F(kingpinQbsp, alphaWithContentType)
+{
+    const auto [bsp, data] = KingpinCompile("kp_alpha_mixed.map");
+
+    expect_slot(data, 6, 0x10000020, 0x10000020);
+    expect_slot(data, 7, 0x10000040, 0x10000040);
+    expect_slot(data, 8, 0x10000002, 0x10000002);
+    expect_slot(data, 9, 0x10000004, 0x10000004);
+    expect_slot(data, 10, 0x100000c0, 0x100000c0);
+    expect_slot(data, 11, 0x18000002, 0x18000002);
+    expect_slot(data, 12, 0x18000040, 0x18000040);
+}
+
+TEST_F(kingpinQbsp, trans33And66)
+{
+    const auto [bsp, data] = KingpinCompile("kp_trans.map");
+
+    expect_slot(data, 0, 0x18000002, 0x18000002);
+    expect_slot(data, 1, 0x18000002, 0x18000002);
+}
+
+TEST_F(kingpinQbsp, twoVisibleContents)
+{
+    const auto [bsp, data] = KingpinCompile("kp_mixed_contents.map");
+
+    expect_slot(data, 0, 0x21, 0x1);
+    expect_slot(data, 1, 0x3, 0x1);
+}
+
+TEST_F(kingpinQbsp, mistAndAuxNotDetail)
+{
+    const auto [bsp, data] = KingpinCompile("kp_mixed_contents.map");
+
+    expect_slot(data, 2, 0x40, 0x40);
+    expect_slot(data, 3, 0x4, 0x4);
+    expect_slot(data, 4, 0x10000040, 0x10000040);
+    expect_slot(data, 5, 0xc0, 0xc0);
+}
+
+TEST_F(kingpinQbsp, monsterContents)
+{
+    const auto [bsp, data] = KingpinCompile("kp_mixed_contents.map");
+
+    expect_slot(data, 6, 0x2000001, 0x1);
+    expect_slot(data, 7, 0x4000001, 0x1);
+}
+
+TEST_F(kingpinQbsp, contentsBits13And14)
+{
+    const auto [bsp, data] = KingpinCompile("kp_contents_13_14.map");
+
+    expect_slot(data, 0, 0x2001, 0x1);
+    expect_slot(data, 1, 0x4001, 0x1);
+    expect_slot(data, 2, 0x2020, 0x2020);
+    expect_slot(data, 3, 0x4002, 0x4002);
+}
+
+TEST_F(kingpinQbsp, surfaceBit25)
+{
+    const auto [bsp, data] = KingpinCompile("kp_surface_bits.map");
+
+    expect_slot(data, 14, 0x1, 0x1);
+    const mtexinfo_t *texinfo = top_texinfo(data, 14);
+    ASSERT_NE(texinfo, nullptr);
+    EXPECT_EQ(texinfo->flags.native_q2, 0x2000000);
+}
+
+TEST_F(kingpinQbsp, flagsAndValuePassThrough)
+{
+    const auto [bsp, data] = KingpinCompile("kp_surface_bits.map");
+
+    const std::pair<uint32_t, int32_t> expected[] = {
+        {0x400, 77}, {0x80800, 5}, {0x80000000, 1}, {0x4000, 0}, {0x800000, 0}};
+    for (int k = 15; k <= 19; k++) {
+        expect_slot(data, k, 0x1, 0x1);
+        const mtexinfo_t *texinfo = top_texinfo(data, k);
+        ASSERT_NE(texinfo, nullptr) << k;
+        EXPECT_EQ(uint32_t(texinfo->flags.native_q2), expected[k - 15].first) << k;
+        EXPECT_EQ(texinfo->value, expected[k - 15].second) << k;
+    }
+}
+
+TEST_F(kingpinQbsp, surface2000AddsContents)
+{
+    const auto [bsp, data] = KingpinCompile("kp_surface_2000.map");
+
+    expect_slot(data, 0, 0x40000001, 0x1);
+    expect_slot(data, 1, 0x40000001, 0x1);
+    expect_slot(data, 2, 0x40000001, 0x1);
+    expect_slot(data, 3, 0x40000002, 0x40000002);
+    expect_slot(data, 4, 0x40000020, 0x40000020);
+    expect_slot(data, 5, 0x50000082, 0x50000082);
+    expect_slot(data, 6, 0x58000002, 0x58000002);
+    expect_slot(data, 7, 0x40000001, 0x1);
+    // func_wall
+    expect_slot(data, 8, 0x40000001, 0x1, 1);
+}
+
+TEST_F(kingpinQbsp, nodrawFacesEmitted)
+{
+    const auto [bsp, data] = KingpinCompile("kp_nodraw.map");
+
+    // the six sides of the world brush and of the func_wall, each with a NODRAW face
+    for (int model : {0, 1}) {
+        const dmodelh2_t &m = data.dmodels.at(model);
+        std::set<std::tuple<double, double, double>> sides;
+        for (int i = m.firstface; i < m.firstface + m.numfaces; i++) {
+            const mface_t &face = data.dfaces[i];
+            if (Face_Texinfo(&data, &face)->flags.native_q2 == 0x80) {
+                const qvec3d normal = Face_Normal(&data, &face);
+                sides.emplace(normal[0], normal[1], normal[2]);
+            }
+        }
+        EXPECT_EQ(sides.size(), 6) << "model " << model;
+    }
+
+    // the sky window keeps SKY | LIGHT | NODRAW
+    const mtexinfo_t *sky = KingpinFaceTexinfo(data, {416, 416, 256}, {0, 0, -1});
+    ASSERT_NE(sky, nullptr);
+    EXPECT_EQ(sky->flags.native_q2, 0x85);
+    EXPECT_EQ(sky->value, 300);
+}
+
+TEST_F(kingpinQbsp, subdivision240)
+{
+    const auto [bsp, data] = KingpinCompile("kp_big_faces.map");
+
+    // the default arguments leave subdivision at 240
+    EXPECT_EQ(qbsp_options.subdivide.value(), 240);
+    for (const mface_t &face : data.dfaces) {
+        const mtexinfo_t *texinfo = Face_Texinfo(&data, &face);
+        for (int axis = 0; axis < 2; axis++) {
+            double lo = INFINITY, hi = -INFINITY;
+            for (int e = 0; e < face.numedges; e++) {
+                const double v =
+                    qv::dot(qvec3d(Face_PointAtIndex(&data, &face, e)), qvec3d(texinfo->vecs.row(axis).xyz()));
+                lo = std::min(lo, v);
+                hi = std::max(hi, v);
+            }
+            EXPECT_LE(std::ceil(hi) - std::floor(lo), 240);
+        }
+    }
+}
+
+TEST_F(kingpinQbsp, entitiesKept)
+{
+    const auto [bsp, data] = KingpinCompile("kp_rooms.map");
+
+    const std::vector<entdict_t> entities = EntData_Parse(data);
+    std::map<std::string, int> classnames;
+    for (const entdict_t &entity : entities) {
+        classnames[entity.get("classname")]++;
+    }
+    EXPECT_EQ(entities.at(0).get("classname"), "worldspawn");
+    EXPECT_EQ(classnames, (std::map<std::string, int>{{"worldspawn", 1}, {"info_player_start", 1}, {"light", 3},
+                              {"info_notnull", 1}, {"func_areaportal", 1}, {"func_door_rotating", 1}}));
+    const entdict_t *spot = EntData_Find(entities, "targetname", "spot");
+    ASSERT_NE(spot, nullptr);
+    EXPECT_EQ(spot->get("origin"), "784 64 160");
+    const entdict_t *light = EntData_Find(entities, "_color", "1 0.8 0.6");
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(light->get("light"), "300");
+}
+
+TEST_F(kingpinQbsp, clipBrushes)
+{
+    const auto [bsp, data] = KingpinCompile("kp_rooms.map");
+
+    // DETAIL added, and no faces
+    EXPECT_EQ(KingpinBrushContents(data, {1316, 80, 32}), 0x8010000);
+    EXPECT_EQ(KingpinBrushContents(data, {1316, 416, 32}), 0x8020000);
+    EXPECT_EQ(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {1316, 80, 64}, {0, 0, 1}), nullptr);
+    EXPECT_EQ(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {1316, 416, 64}, {0, 0, 1}), nullptr);
+}
+
+// upstream's behaviour: an origin brush in the world is left out with a warning
+TEST_F(kingpinQbsp, originBrushInWorld)
+{
+    const fs::path map = KingpinTestDir() / "origin_in_world.map";
+    KingpinWriteText(
+        map, KingpinRoomMap(KingpinBox({240, 240, 32}, {272, 272, 160}, "kpc/wall 0 0 0 1 1 16777216 0 0")));
+
+    const auto [bsp, data] = KingpinCompile(map);
+    EXPECT_EQ(KingpinLogCount("Ignoring origin brush in worldspawn"), 1);
+    EXPECT_FALSE(KingpinBrushContents(data, {256, 256, 96}).has_value());
+}

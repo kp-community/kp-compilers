@@ -44,12 +44,13 @@ endif()
 copy_mingw_dlls(kpc-light)
 add_loader_path_to_rpath(kpc-light)
 
-# Kingpin's sources are built with the engine's warning set (its cmake/compiler.cmake)
+# Kingpin's sources are built with the engine's warning set (its cmake/compiler.cmake), and without
+# -Wignored-qualifiers, which upstream's common/polylib.hh trips in every file that includes it
 if (MSVC)
 	set(KPC_WARNINGS /W3 /wd4244 /wd4305 /wd4018 /wd4996 /wd4267)
 else()
 	set(KPC_WARNINGS -Wall -Wextra -Wno-sign-compare -Wno-unused-parameter -Wno-missing-field-initializers
-		-Wno-missing-braces)
+		-Wno-missing-braces -Wno-ignored-qualifiers)
 endif()
 set_source_files_properties(qbsp/kpc_bsp.cc vis/kpc_vis.cc light/kpc_light.cc PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 
@@ -61,3 +62,14 @@ target_compile_definitions(common PRIVATE STBI_MAX_DIMENSIONS=8192)
 
 target_sources(libqbsp PRIVATE qbsp/kpc_qbsp.cc include/qbsp/kpc_qbsp.hh)
 set_source_files_properties(qbsp/kpc_qbsp.cc TARGET_DIRECTORY libqbsp PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
+
+if (TARGET tests)
+	set(KPC_TEST_SOURCES tests/kingpin/kingpin_test.cc tests/kingpin/test_kingpin_engine.cc
+		tests/kingpin/test_kingpin_gamedef.cc tests/kingpin/test_kingpin_limits.cc tests/kingpin/test_kingpin_onlyents.cc
+		tests/kingpin/test_kingpin_parse.cc tests/kingpin/test_kingpin_qbsp.cc tests/kingpin/test_kingpin_textures.cc)
+	target_sources(tests PRIVATE ${KPC_TEST_SOURCES} tests/kingpin/kingpin_test.hh)
+	set_source_files_properties(${KPC_TEST_SOURCES} TARGET_DIRECTORY tests PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
+	# each Kingpin test writes its files in a folder of its own under the build tree
+	set_source_files_properties(tests/kingpin/kingpin_test.cc TARGET_DIRECTORY tests PROPERTIES
+		COMPILE_DEFINITIONS "KINGPIN_TEST_DIR=\"${CMAKE_BINARY_DIR}/kingpin-tests\"")
+endif()
