@@ -18,7 +18,7 @@
     See file, 'COPYING', for details.
 */
 
-#include <light/light.hh>
+#include <light/arghrad.hh>
 #include <common/gamedef_kingpin.hh>
 #include <common/settings.hh>
 #include <common/log.hh>
@@ -29,11 +29,7 @@ int main(int argc, const char **argv)
     kingpin::set_default_game(true);
 
     try {
-        // the program's name, Kingpin's default arguments, then the mapper's
-        std::vector<std::string> args = kingpin::default_args("kpc-light");
-        args.insert(args.begin(), argv[0]);
-        args.insert(args.end(), argv + 1, argv + argc);
-        return light_main(args);
+        return kpc_light_main(std::vector<std::string>(argv + 1, argv + argc));
     } catch (const settings::quit_after_help_exception &) {
         return 1;
     } catch (const std::exception &e) {

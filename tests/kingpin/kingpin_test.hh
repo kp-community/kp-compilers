@@ -57,6 +57,8 @@ kingpin_compiled_t KingpinCompile(const fs::path &map, const std::vector<std::st
 void KingpinRun(const std::vector<std::string> &extra, const fs::path &map, const fs::path &bsp);
 // LoadBSPFile, converted to the generic format
 mbsp_t KingpinLoad(fs::path bsp);
+// Compiles map as KingpinCompile does, then lights it with kpc_light_main and the extra arguments; reads it back
+kingpin_compiled_t KingpinLight(const fs::path &map, const std::vector<std::string> &light_args = {});
 
 // the 19 lumps of an IBSP file as stored (throws if the header or a lump is outside the file)
 std::array<std::vector<uint8_t>, 19> KingpinRawLumps(const fs::path &bsp);

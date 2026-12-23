@@ -23,6 +23,7 @@
 #include <testmaps.hh>
 
 #include <qbsp/kpc_qbsp.hh>
+#include <light/arghrad.hh>
 #include <common/bsputils.hh>
 #include <common/gamedef_kingpin.hh>
 
@@ -80,6 +81,16 @@ mbsp_t KingpinLoad(fs::path bsp)
     LoadBSPFile(bsp, &bspdata);
     ConvertBSPFormat(&bspdata, &bspver_generic);
     return std::move(std::get<mbsp_t>(bspdata.bsp));
+}
+
+kingpin_compiled_t KingpinLight(const fs::path &map, const std::vector<std::string> &light_args)
+{
+    const fs::path bsp = KingpinCompile(map).bsp;
+    std::vector<std::string> args{tests_verbose ? "-verbose" : "-noverbose", "-path", KingpinMapsDir().string()};
+    args.insert(args.end(), light_args.begin(), light_args.end());
+    args.push_back(bsp.string());
+    kpc_light_main(args);
+    return {bsp, KingpinLoad(bsp)};
 }
 
 std::vector<uint8_t> KingpinReadFile(const fs::path &path)

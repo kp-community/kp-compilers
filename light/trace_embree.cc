@@ -19,6 +19,7 @@
 
 #include <light/trace_embree.hh>
 
+#include <light/arghrad.hh>
 #include <light/light.hh>
 #include <light/trace.hh> // for SampleTexture
 
@@ -166,7 +167,7 @@ sceneinfo CreateGeometry(
         // mxd
         if (bsp->loadversion->game->id == GAME_QUAKE_II) {
             const int surf_flags = Face_ContentsOrSurfaceFlags(bsp, face);
-            info.is_fence = surf_flags & Q2_SURF_ALPHATEST;
+            info.is_fence = surf_flags & kingpin::alphatest_flag(bsp);
             info.is_glass = !info.is_fence && (surf_flags & (Q2_SURF_TRANS33 | Q2_SURF_TRANS66));
         } else {
             const char *name = Face_TextureName(bsp, face);
@@ -597,8 +598,8 @@ void Embree_TraceInit(const mbsp_t *bsp)
 
             // handle glass / water
             const float alpha = Face_Alpha(bsp, model, face);
-            if (alpha < 1.0f ||
-                (is_q2 && (contents_or_surf_flags & (Q2_SURF_ALPHATEST | Q2_SURF_TRANS33 | Q2_SURF_TRANS66)))) {
+            if (alpha < 1.0f || (is_q2 && (contents_or_surf_flags &
+                                              (kingpin::alphatest_flag(bsp) | Q2_SURF_TRANS33 | Q2_SURF_TRANS66)))) {
                 filterfaces.push_back(face);
                 continue;
             }
@@ -615,7 +616,7 @@ void Embree_TraceInit(const mbsp_t *bsp)
                 // Q2: arghrad compat: sky faces only emit sunlight if:
                 // sky flag set, light flag set, value nonzero
                 if ((contents_or_surf_flags & Q2_SURF_SKY) != 0 &&
-                    (!light_options.arghradcompat.value() ||
+                    (!kingpin::sky_needs_light(bsp) ||
                         ((contents_or_surf_flags & Q2_SURF_LIGHT) != 0 && texinfo->value != 0))) {
                     skyfaces.push_back(face);
                     continue;

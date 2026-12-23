@@ -58,6 +58,26 @@ static std::map<std::string, uint64_t> engine_defines(const fs::path &file)
     return defines;
 }
 
+// the lightmap format the renderer reads (fact_lightmap_format): four styles a face, and four times MAX_MAP_LIGHTING
+// bytes of lighting
+TEST_F(kingpinEngine, lightmapFacts)
+{
+    const char *dir = std::getenv("KP_ENGINE_DIR");
+    if (!dir) {
+        GTEST_SKIP() << "KP_ENGINE_DIR is not set";
+    }
+    const fs::path engine(dir);
+
+    const auto qfiles = engine_defines(engine / "qcommon" / "qfiles.h");
+    EXPECT_EQ(qfiles.at("MAXLIGHTMAPS"), Q2_MAXLIGHTMAPS);
+    EXPECT_EQ(qfiles.at("MAX_MAP_LIGHTING"), 0x200000u);
+    const std::string gl_model = engine_text(engine / "ref_gl" / "gl_model.c");
+    const size_t lighting = gl_model.find("void Mod_LoadLighting");
+    ASSERT_NE(lighting, std::string::npos);
+    const std::string body = gl_model.substr(lighting, gl_model.find("\n}", lighting) - lighting);
+    EXPECT_NE(body.find("4 * MAX_MAP_LIGHTING"), std::string::npos) << body;
+}
+
 TEST_F(kingpinEngine, facts)
 {
     const char *dir = std::getenv("KP_ENGINE_DIR");
