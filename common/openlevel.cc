@@ -25,6 +25,8 @@
 #include <common/log.hh>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 namespace kingpin
 {
@@ -57,6 +59,17 @@ static size_t ibsp_count(const mbsp_t &bsp, int lump)
     FError("no count for lump {}", lump);
 }
 
+// an IBSP node or leaf holds its bounds as signed 16-bit numbers: the mins rounded down, the maxs rounded up
+static bool outside_ibsp(const qvec3f &mins, const qvec3f &maxs)
+{
+    for (size_t i = 0; i < 3; i++) {
+        if (std::floor(mins[i]) < INT16_MIN || std::ceil(maxs[i]) > INT16_MAX) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<std::string> open_level_problems(const mbsp_t &bsp)
 {
     std::vector<std::string> problems;
@@ -75,6 +88,10 @@ std::vector<std::string> open_level_problems(const mbsp_t &bsp)
     const size_t clusters = size_t(int64_t(last_cluster) + 1);
     if (clusters > max_clusters) {
         problems.push_back(fmt::format("clusters: {}, more than the {} Kingpin 1.21 loads", clusters, max_clusters));
+    }
+    if (std::ranges::any_of(bsp.dnodes, [](const bsp2_dnode_t &node) { return outside_ibsp(node.mins, node.maxs); }) ||
+        std::ranges::any_of(bsp.dleafs, [](const mleaf_t &leaf) { return outside_ibsp(leaf.mins, leaf.maxs); })) {
+        problems.push_back("bounds: a node or leaf reaches outside the -32768 to 32767 units Kingpin 1.21 loads");
     }
     return problems;
 }

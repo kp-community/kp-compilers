@@ -134,6 +134,25 @@ TEST_F(kingpinOpenLevel, clusters)
         testing::ElementsAre("clusters: 32769, more than the 32768 Kingpin 1.21 loads"));
 }
 
+// a node's or leaf's bounds as an IBSP file holds them: the mins rounded down, the maxs up, each a signed 16-bit number
+TEST_F(kingpinOpenLevel, bounds)
+{
+    const std::string problem = "bounds: a node or leaf reaches outside the -32768 to 32767 units Kingpin 1.21 loads";
+    mbsp_t bsp;
+    bsp.dnodes.resize(1);
+    bsp.dleafs.resize(1);
+    bsp.dnodes[0].mins = {-32768, 0, 0};
+    bsp.dnodes[0].maxs = {32767, 0, 0};
+    bsp.dleafs[0].mins = {0, -32767.5f, 0};
+    bsp.dleafs[0].maxs = {0, 0, 32766.5f};
+    EXPECT_THAT(kingpin::open_level_problems(bsp), testing::IsEmpty());
+    bsp.dnodes[0].maxs[2] = 32767.5f;
+    EXPECT_THAT(kingpin::open_level_problems(bsp), testing::ElementsAre(problem));
+    bsp.dnodes[0].maxs[2] = 0;
+    bsp.dleafs[0].mins[0] = -32768.5f;
+    EXPECT_THAT(kingpin::open_level_problems(bsp), testing::ElementsAre(problem));
+}
+
 TEST_F(kingpinOpenLevel, noLimitLighting)
 {
     mbsp_t bsp;
