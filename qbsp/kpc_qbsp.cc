@@ -67,7 +67,7 @@ static void check_models(const mbsp_t &compiled, const mbsp_t &existing, const f
         const dmodelh2_t &a = compiled.dmodels[i];
         const dmodelh2_t &b = existing.dmodels[i];
         for (int axis = 0; axis < 3; axis++) {
-            if (std::fabs(a.mins[axis] - b.mins[axis]) > 2 || std::fabs(a.maxs[axis] - b.maxs[axis]) > 2) {
+            if (!(std::fabs(a.mins[axis] - b.mins[axis]) <= 2 && std::fabs(a.maxs[axis] - b.maxs[axis]) <= 2)) {
                 FError("{} spans {} to {} in the .map but {} to {} in {}: the brush entities changed; compile the "
                        "map without -onlyents",
                     model_entity(compiled.dentdata, i), a.mins, a.maxs, b.mins, b.maxs, bsp);
@@ -94,7 +94,11 @@ static void update_entity_lump()
         FError("-onlyents needs {}, compiled from the map", bsp);
     }
 
+    // only a folder this run made is removed
     const fs::path dir = fs::path(bsp).replace_filename(bsp.stem().string() + "-onlyents");
+    if (!fs::create_directory(dir)) {
+        FError("{} exists: remove it and run -onlyents again", dir);
+    }
     struct remove_on_exit
     {
         fs::path dir;
@@ -104,20 +108,21 @@ static void update_entity_lump()
             fs::remove_all(dir, ec);
         }
     } cleanup{dir};
-    fs::create_directories(dir);
 
     qbsp_options.onlyents.set_value(false, settings::source::COMMANDLINE);
     qbsp_options.bsp_path = dir / bsp.filename();
     ProcessFile();
-    kingpin::check_ibsp_limits(qbsp_options.bsp_path);
     const mbsp_t compiled = load_generic(qbsp_options.bsp_path);
 
-    const fs::path updated = dir / "updated.bsp";
-    fs::copy_file(bsp, updated, fs::copy_options::overwrite_existing);
-    kingpin::replace_entity_lump(updated, compiled.dentdata);
+    // the copy has the .bsp's own name, which a refusal of the file names
+    const fs::path copy = qbsp_options.bsp_path;
+    fs::copy_file(bsp, copy, fs::copy_options::overwrite_existing);
+    kingpin::replace_entity_lump(copy, compiled.dentdata);
     check_models(compiled, load_generic(bsp), bsp);
+    kingpin::check_ibsp_limits(copy);
 
-    fs::copy_file(updated, bsp, fs::copy_options::overwrite_existing);
+    // in one step: a stop before it leaves the .bsp as it was
+    fs::rename(copy, bsp);
     qbsp_options.bsp_path = bsp;
     logging::print("Wrote {}\n", bsp);
 }
