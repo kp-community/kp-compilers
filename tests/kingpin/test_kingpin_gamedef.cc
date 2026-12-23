@@ -235,3 +235,21 @@ TEST_F(kingpinFormat, otherFormatsRefused)
     kingpin::set_default_game(false);
     EXPECT_EQ(KingpinLoad(qbism).loadversion, &bspver_qbism);
 }
+
+// a .bsp from anyone: a BSPX lump whose length runs past the end of the file is left out with a warning
+TEST_F(kingpinFormat, bspxLumpOutsideFileIgnored)
+{
+    const auto [bsp, data] = KingpinCompile("kp_trans.map");
+    std::vector<uint8_t> file = KingpinReadFile(bsp);
+
+    // after the lumps, 4-byte aligned: "BSPX", one lump, its 24-byte name, offset 16 and length 0xffffffff
+    const size_t bspx = (file.size() + 3) & ~size_t(3);
+    file.resize(bspx + 40, 0);
+    std::memcpy(file.data() + bspx, "BSPX", 4);
+    std::memcpy(file.data() + bspx + 8, "LUMP", 4);
+    file = KingpinWithU32(KingpinWithU32(KingpinWithU32(file, bspx + 4, 1), bspx + 32, 16), bspx + 36, 0xffffffff);
+    KingpinWriteFile(bsp, file);
+
+    EXPECT_EQ(KingpinLoad(bsp).dfaces.size(), data.dfaces.size());
+    EXPECT_EQ(KingpinLogCount("invalid BSPX lump at index 0"), 1);
+}
