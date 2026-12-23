@@ -26,21 +26,18 @@ Test maps and test textures are the project's own, each written for the rule it 
 
 ## Changes
 
-- Kingpin code goes in its own files (`kingpin` or `kpc` in the name). An upstream file changes only where nothing else
-  can work, in as few lines as possible, so that upstream merges stay easy. Upstream is merged in at chosen tags, never
-  rebased over.
+- Kingpin code goes in its own files. An upstream file changes only where nothing else can work, in as few lines as
+  possible, so that upstream merges stay easy. Upstream is merged in at chosen commits, never rebased over.
 - A generic fix (one any game would want) is its own commit and does not mention Kingpin.
 - Tests for Kingpin's rules go in `tests/kingpin/`, their maps in `testmaps/kingpin/`. Upstream's tests stay green.
 - Upstream's C++20 style and `.clang-format`. No new warnings on MSVC, gcc or clang.
-- Untrusted input (maps, textures, `.bsp` files from anyone) is bounded before use; a bad value is refused with a message
-  naming it.
+- Untrusted input (maps, textures, `.bsp` files from anyone) is bounded before use; a bad value is refused with a
+  message naming it.
 - Commit messages are `area: what the change does`, like upstream's, with no trailers (no co-author, sign-off or session
-  lines).
+  lines). Comments and messages say what the code does.
 - CI runs `tools/kpc-scrub.py` over the lines and commit messages added since the upstream commit in
-  `cmake/kpc_pins.cmake`. It refuses trailers; words about decompiling, disassembling or binary analysis; the excluded
-  sources above by name (this file is exempt from those two); private folder names and absolute paths into personal
-  folders; and, in commit messages, process labels and words about matching or sourcing. The script holds the exact
-  patterns. Comments and messages say what the code does.
+  `cmake/kpc_pins.cmake`. It refuses commit trailers, the excluded sources and methods above (this file may name them),
+  private paths, and process labels in commit messages. The script holds the exact patterns.
 
 ## Building and testing
 
@@ -55,3 +52,6 @@ CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, 
   `cmake --build --preset PRESET`. The presets read `KPC_DEPS`; without it, configuring fails.
 - The programs are written to the top of the build tree (`build/PRESET/kpc-bsp`, `kpc-vis`, `kpc-light`). Upstream's
   programs are built only when named as a target; lightpreview is not built.
+- A change is built and tested with `win64-release` and `linux-clang`, as CI does on every push and pull request. The
+  pre-release check, run by hand before a release, adds `linux-gcc` (every test) and `linux-asan` (Kingpin's tests
+  under AddressSanitizer and UndefinedBehaviorSanitizer).
