@@ -27,14 +27,17 @@
 // | light, _light, _color, style, origin (light)     | the same as upstream's                                       |
 // | wait, _wait, _fade (light)                       | upstream's distance scale (wait)                             |
 // | _falloff (light)                                 | 0 linear, 1 brightness / distance, 2 brightness / distance^2 |
-// | falloff (light)                                  | ignored: the cut-off distance is _distance                   |
+// | falloff (light)                                  | ignored                                                      |
+// | _distance (light)                                | noted, ignored                                               |
 // | delay (light)                                    | ignored: the formula is _falloff                             |
 // | angle (light)                                    | ignored: not a cone size in Kingpin maps; noted              |
 // | _cone, _mangle, target (light)                   | the same as upstream's spotlight                             |
 // | _sun 1, dirt, bouncescale and upstream's own     | the same as upstream's                                       |
 // | light (worldspawn)                               | ambient light added to every luxel, as _ambient              |
-// | _ambient (worldspawn) beside light               | ignored with a warning                                       |
-// | _minlight (worldspawn)                           | kpc-bsp's per-face minlight, as upstream's                   |
+// | _minlight (worldspawn)                           | added to every luxel, as light; kpc-bsp's copy undone        |
+// | _ambient, _minlight beside light, _minlight      | ignored with a warning                                       |
+// |   beside _ambient (worldspawn)                   |                                                              |
+// | _sun_surface, _sky_surface (worldspawn)          | upstream's red green blue form; other forms noted, ignored   |
 // | _sun2 (worldspawn)                               | ArghRad's second sun's target: noted; never a brightness     |
 // | sun2, _sun2_light, sun2_color, sun2_mangle,      | upstream's second sun, only with a direction key             |
 // |   _sun2_angle, _sun2_vector (worldspawn)         |                                                              |
@@ -69,10 +72,10 @@ static const std::set<std::string> worldspawn_keys{"_ambient", "_sun", "_sun_tar
     "_sky_ambient", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2_light", "_sun2_angle", "_sun2_vector",
     "classname"};
 // keys not supported yet, noted once
-static const std::set<std::string> light_noted{"_focus", "angle"};
+static const std::set<std::string> light_noted{"_focus", "_distance", "angle"};
 static const std::set<std::string> worldspawn_noted{
     "_sun", "_sun_target", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2"};
-static const std::set<std::string> bmodel_noted{"_minlighta", "_ambient"};
+static const std::set<std::string> bmodel_noted{"_minlighta", "_ambient", "_lightmin"};
 
 // the numbers of value, if it holds only finite numbers
 static std::optional<std::vector<double>> numbers(const std::string &value)
@@ -122,6 +125,31 @@ static std::optional<std::pair<float, qvec3f>> brightness(const std::string &val
     const qvec3f rgb(static_cast<float>(v->at(0)), static_cast<float>(v->at(1)), static_cast<float>(v->at(2)));
     const float most = qv::max(rgb);
     return std::pair{most, most > 0 ? rgb * (255.f / most) : qvec3f(255, 255, 255)};
+}
+
+// kpc-bsp's copy of worldspawn _minlight on the world's faces (upstream's per-face floor) taken off again; a face
+// whose floor differs (a func_group's own _minlight) keeps it
+static void undo_world_minlight(const mbsp_t *bsp, double minlight)
+{
+    if (bsp->dmodels.empty()) {
+        return;
+    }
+    const float copied = static_cast<float>(std::max(0., minlight));
+    const auto &world = bsp->dmodels[0];
+    const int64_t end = int64_t(world.firstface) + world.numfaces;
+    if (world.firstface < 0 || world.numfaces < 0 || end > int64_t(bsp->dfaces.size())) {
+        return;
+    }
+    for (int64_t i = world.firstface; i < end; i++) {
+        const int32_t texinfo = bsp->dfaces[i].texinfo;
+        if (texinfo < 0 || size_t(texinfo) >= extended_texinfo_flags.size()) {
+            continue;
+        }
+        std::optional<float> &floor = extended_texinfo_flags[texinfo].minlight;
+        if (floor && std::abs(*floor - copied) < 0.001f) {
+            floor.reset();
+        }
+    }
 }
 
 static void warn_worldspawn(const std::string &key, const std::string &value)
@@ -185,19 +213,36 @@ void light_worldspawn(const mbsp_t *bsp)
 
     const entdict_t &world = WorldEnt();
 
-    // light or _ambient (light first): added to every luxel, in 0-255 units where upstream's Quake II minlight is in
-    // 0-1 units
-    const std::string ambient_key = world.has("light") ? "light" : world.has("_ambient") ? "_ambient" : "";
+    // _minlight adds, as light does: kpc-bsp's per-face floor and upstream's reading of the worldspawn key are undone
+    if (world.has("_minlight")) {
+        undo_world_minlight(bsp, world.get_float("_minlight"));
+        light_options.minlight.reset();
+    }
+
+    // light, _ambient or _minlight (the first present; the others are ignored with a warning): added to every luxel,
+    // in 0-255 units where upstream's Quake II minlight is in 0-1 units; _minlight takes one number
+    std::string ambient_key;
+    for (const char *key : {"light", "_ambient", "_minlight"}) {
+        if (!world.has(key)) {
+            continue;
+        }
+        if (ambient_key.empty()) {
+            ambient_key = key;
+        } else {
+            logging::print("WARNING: worldspawn \"{}\" ignored beside \"{}\"\n", key, ambient_key);
+        }
+    }
     if (!ambient_key.empty()) {
-        if (const auto ambient = brightness(world.get(ambient_key))) {
+        const std::string &value = world.get(ambient_key);
+        const auto v = numbers(value);
+        const auto ambient =
+            ambient_key == "_minlight" && !(v && v->size() == 1) ? std::nullopt : brightness(value);
+        if (ambient) {
             light_options.minlight.set_value(ambient->first / 128.f, settings::source::MAP);
             light_options.minlight_color.set_value(ambient->second, settings::source::MAP);
             light_options.addminlight.set_value(true, settings::source::MAP);
-            if (ambient_key == "light" && world.has("_ambient")) {
-                logging::print("WARNING: worldspawn \"_ambient\" ignored beside \"light\"\n");
-            }
         } else {
-            warn_worldspawn(ambient_key, world.get(ambient_key));
+            warn_worldspawn(ambient_key, value);
             light_options.minlight.reset();
         }
     }
@@ -228,6 +273,12 @@ void light_worldspawn(const mbsp_t *bsp)
                 settings::setting_error::NONE) {
                 warn_worldspawn(key, value);
             }
+        } else if (key == "_sun_surface" || key == "_sky_surface") {
+            if (const auto v = numbers(value); !v || v->size() != 3) {
+                logging::print(
+                    "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, value);
+                light_options.sky_surface.reset();
+            }
         } else if (key == "_sun_vector" || key == "_sun2_vector") {
             const auto v = numbers(value);
             const auto mangle = v && v->size() == 3 ? mangle_toward({v->at(0), v->at(1), v->at(2)}) : std::nullopt;
@@ -240,15 +291,11 @@ void light_worldspawn(const mbsp_t *bsp)
         }
     }
 
-    // a sun shines only along a direction key: upstream's straight-down default does not apply
-    const auto has_any = [&world](std::initializer_list<const char *> keys) {
-        return std::any_of(keys.begin(), keys.end(), [&world](const char *key) { return world.has(key); });
-    };
-    if (!has_any({"_sun_angle", "sun_angle", "_sun_mangle", "sun_mangle", "_sunlight_mangle", "sunlight_mangle",
-            "_sun_vector"})) {
+    // a sun shines only along a valid direction key: upstream's straight-down default does not apply
+    if (!light_options.sunvec.is_changed()) {
         light_options.sunlight.reset();
     }
-    if (!has_any({"_sun2_angle", "_sun2_mangle", "sun2_mangle", "_sun2_vector"})) {
+    if (!light_options.sun2vec.is_changed()) {
         light_options.sun2.reset();
     }
 
@@ -291,12 +338,6 @@ void light_entity(const mbsp_t *bsp, light_t &light)
             } else {
                 warn_light(light, key, value);
             }
-        } else if (key == "_distance") {
-            if (one && v->at(0) >= 1) {
-                light.falloff.set_value(v->at(0), settings::source::MAP);
-            } else {
-                warn_light(light, key, value);
-            }
         } else if (key == "_angwait" || key == "_angfade") {
             if (one && v->at(0) >= 0 && v->at(0) <= 2) {
                 light.anglescale.set_value(v->at(0) * 0.5, settings::source::MAP);
@@ -331,8 +372,8 @@ void light_entity(const mbsp_t *bsp, light_t &light)
     if (scale != 1) {
         light.light.set_value(light.light.value() * scale, settings::source::MAP);
     }
-}
-} // namespace kingpin
     if (light.sun.value()) {
         check_sun(bsp);
     }
+}
+} // namespace kingpin
