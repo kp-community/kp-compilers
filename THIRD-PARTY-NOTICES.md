@@ -15,6 +15,10 @@ programs' own licence is stated at the top of `README.md`.
 | oneTBB | 2021.11.0, release archive pinned in `cmake/kpc_pins.cmake` | Apache 2.0 | Copyright (c) 2005-2023 Intel Corporation (its headers; `LICENSE.txt` has no copyright line) | `LICENSE.txt` in the release archive |
 | Embree (`kpc-light` only) | 4.4.0, release archive pinned in `cmake/kpc_pins.cmake` | Apache 2.0 | Copyright 2009-2021 Intel Corporation (its headers; `doc/LICENSE.txt` has no copyright line) | `doc/LICENSE.txt` in the release archive; the build copies it beside `kpc-light` as `LICENSE-embree.txt` |
 
+Upstream's sources also contain code under permissive notices, kept in place: `common/cmdlib.cc` (Free Software
+Foundation, X11-style), `common/qvec.cc` (Silicon Graphics, SGI Free Software License B), `common/bspinfo.cc`
+(tomykaira, MIT).
+
 oneTBB 2021.11.0 supplies the headers and the CMake package. The run-time libraries are those in Embree 4.4.0's
 release: on Linux `libtbb.so.12.12` and `libtbbmalloc.so.2.12`; on Windows `tbb12.dll` and `tbbmalloc.dll`, the same
 files as oneTBB 2021.11.0's. Both archives are pinned by SHA-256.
