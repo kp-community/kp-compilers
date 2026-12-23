@@ -136,23 +136,18 @@ TEST_F(kingpinTextures, tgaTooLarge)
 // read as those 56 bytes
 TEST_F(kingpinTextures, damagedPakRefused)
 {
-    auto u32 = [](std::vector<uint8_t> &data, size_t at, uint32_t value) {
-        for (int i = 0; i < 4; i++) {
-            data[at + i] = uint8_t(value >> (8 * i));
-        }
-    };
     const fs::path tga = KingpinTestDir() / "paktex.tga";
     KingpinWriteTga(tga, 32, 64);
     const std::vector<uint8_t> image = KingpinReadFile(tga);
 
     const std::vector<uint8_t> bad_magic{'P', 'A', 'K', '?', 12, 0, 0, 0, 64, 0, 0, 0};
-    std::vector<uint8_t> directory_past_end{'P', 'A', 'C', 'K', 0, 0, 0, 0, 64, 0, 0, 0};
-    u32(directory_past_end, 4, 1000);
+    const std::vector<uint8_t> directory_past_end =
+        KingpinWithU32({'P', 'A', 'C', 'K', 0, 0, 0, 0, 64, 0, 0, 0}, 4, 1000);
     // one entry: the image at offset 12, then its 64-byte directory entry, whose offset field is at 12 + size + 56
     const fs::path good = KingpinTestDir() / "good.pak";
     KingpinWritePak(good, {{"textures/kpc/paktex.tga", image}});
-    std::vector<uint8_t> entry_past_end = KingpinReadFile(good);
-    u32(entry_past_end, 12 + image.size() + 56, uint32_t(entry_past_end.size()));
+    const std::vector<uint8_t> entry_past_end =
+        KingpinWithU32(KingpinReadFile(good), 12 + image.size() + 56, uint32_t(fs::file_size(good)));
 
     for (const auto &[name, pak, fault] : {std::tuple{"bad_magic", bad_magic, "Bad magic"},
              std::tuple{"directory_past_end", directory_past_end, "Directory outside the file"},

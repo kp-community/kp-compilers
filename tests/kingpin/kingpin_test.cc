@@ -91,6 +91,14 @@ std::vector<uint8_t> KingpinReadFile(const fs::path &path)
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
 
+std::vector<uint8_t> KingpinWithU32(std::vector<uint8_t> data, size_t at, uint32_t value)
+{
+    for (int i = 0; i < 4; i++) {
+        data.at(at + i) = uint8_t(value >> (8 * i));
+    }
+    return data;
+}
+
 void KingpinWriteFile(const fs::path &path, const std::vector<uint8_t> &data)
 {
     fs::create_directories(path.parent_path());

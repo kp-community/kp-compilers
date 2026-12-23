@@ -89,23 +89,17 @@ TEST_F(kingpinOnlyents, damagedBspRefused)
     const std::vector<uint8_t> file = KingpinReadFile(bsp);
     const fs::path map = KingpinMapsDir() / "kp_onlyents_key.map";
 
-    auto u32 = [](std::vector<uint8_t> data, size_t at, uint32_t value) {
-        for (int i = 0; i < 4; i++) {
-            data[at + i] = uint8_t(value >> (8 * i));
-        }
-        return data;
-    };
     // the texinfo lump's offset and length
     const size_t texinfo = 8 + 8 * 5;
     const std::pair<std::vector<uint8_t>, std::string> cases[] = {
         {{file.begin(), file.begin() + 100}, "is 100 bytes, shorter than an IBSP header (160 bytes)"},
         {{file.begin(), file.begin() + file.size() / 2}, "lies outside the file"},
         // "QBSP"
-        {u32(file, 0, 0x50534251), "is not an IBSP version 38 file"},
-        {u32(file, 4, 39), "is not an IBSP version 38 file"},
-        {u32(file, texinfo, uint32_t(file.size() + 100)), "lump 5 (texinfos) lies outside the file"},
-        {u32(u32(file, texinfo, 0xfffffff0), texinfo + 4, 0x20), "lump 5 (texinfos) wraps"},
-        {u32(u32(file, texinfo, 0x80000000), texinfo + 4, 0x80000000), "does not fit in 32 bits"},
+        {KingpinWithU32(file, 0, 0x50534251), "is not an IBSP version 38 file"},
+        {KingpinWithU32(file, 4, 39), "is not an IBSP version 38 file"},
+        {KingpinWithU32(file, texinfo, uint32_t(file.size() + 100)), "lump 5 (texinfos) lies outside the file"},
+        {KingpinWithU32(KingpinWithU32(file, texinfo, 0xfffffff0), texinfo + 4, 0x20), "lump 5 (texinfos) wraps"},
+        {KingpinWithU32(KingpinWithU32(file, texinfo, 0x80000000), texinfo + 4, 0x80000000), "does not fit in 32 bits"},
     };
     for (const auto &[damaged, fault] : cases) {
         SCOPED_TRACE(fault);

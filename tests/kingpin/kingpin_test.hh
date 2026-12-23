@@ -61,6 +61,8 @@ mbsp_t KingpinLoad(fs::path bsp);
 // the 19 lumps of an IBSP file as stored (throws if the header or a lump is outside the file)
 std::array<std::vector<uint8_t>, 19> KingpinRawLumps(const fs::path &bsp);
 std::vector<uint8_t> KingpinReadFile(const fs::path &path);
+// data with the 32-bit little-endian value written at offset at
+std::vector<uint8_t> KingpinWithU32(std::vector<uint8_t> data, size_t at, uint32_t value);
 void KingpinWriteFile(const fs::path &path, const std::vector<uint8_t> &data);
 void KingpinWriteText(const fs::path &path, const std::string &text);
 
