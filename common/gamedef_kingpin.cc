@@ -388,6 +388,20 @@ static bsp_file_t read_bsp(const fs::path &bsp)
                 length, file.data.size());
         }
     }
+    // the visibility lump starts with its cluster count, then an offset pair (8 bytes) per cluster
+    const auto &visibility = file.header.lumps[Q2_LUMP_VISIBILITY];
+    if (visibility.filelen != 0) {
+        uint32_t clusters = UINT32_MAX;
+        if (visibility.filelen >= 4) {
+            imemstream lump(file.data.data() + visibility.fileofs, 4);
+            lump >> endianness<std::endian::little>;
+            lump >= clusters;
+        }
+        if (4 + 8 * uint64_t(clusters) > visibility.filelen) {
+            FError("{}: {} is {} bytes, too short for its cluster count and their offsets", bsp,
+                lump_name(Q2_LUMP_VISIBILITY), visibility.filelen);
+        }
+    }
     return file;
 }
 
