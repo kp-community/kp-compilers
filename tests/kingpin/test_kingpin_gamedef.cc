@@ -215,8 +215,9 @@ TEST_F(kingpinFormat, readVersion)
     EXPECT_EQ(kingpin::read_version(&bspver_qbism), &bspver_qbism);
 }
 
-// what the kpc programs read: LoadBSPFile while Kingpin is the default game
-TEST_F(kingpinFormat, otherFormatsRefused)
+// what the kpc programs read: LoadBSPFile while Kingpin is the default game loads a Qbism file as Kingpin's QBSP and
+// refuses a Quake BSP29 file
+TEST_F(kingpinFormat, qbismLoadedBsp29Refused)
 {
     // compiled by upstream's qbsp: a Qbism (QBSP) file and a Quake BSP29 file
     const fs::path qbism = KingpinTestDir() / "qbism.bsp";
