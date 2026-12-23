@@ -77,3 +77,52 @@ if (TARGET tests)
 	set_source_files_properties(tests/kingpin/kingpin_test.cc TARGET_DIRECTORY tests PROPERTIES
 		COMPILE_DEFINITIONS "KINGPIN_TEST_DIR=\"${CMAKE_BINARY_DIR}/kingpin-tests\"")
 endif()
+
+# The release folder and archive, from the install component kpc: the three programs, the shared libraries they load
+# (each installed as the file itself, under the name the programs ask for, not as a symbolic link) and the licence
+# texts. The target kpc-archive installs the component into kp-compilers-VERSION-SYSTEM in the build tree and packs that
+# folder beside it, as a .zip on Windows and a .tar.gz elsewhere. Upstream's install rules (component Unspecified) and
+# its CPack configuration name upstream's programs, which are built only by name, and are not used.
+install(TARGETS kpc-bsp kpc-vis kpc-light RUNTIME DESTINATION . COMPONENT kpc)
+foreach (kpc_library embree TBB::tbb TBB::tbbmalloc)
+	get_target_property(kpc_location ${kpc_library} IMPORTED_LOCATION_RELEASE)
+	get_filename_component(kpc_name "${kpc_location}" NAME)
+	get_filename_component(kpc_file "${kpc_location}" REALPATH)
+	install(FILES "${kpc_file}" DESTINATION . RENAME "${kpc_name}" COMPONENT kpc)
+endforeach()
+
+# the licence texts, as THIRD-PARTY-NOTICES.md lists them: the repository's, the submodules', and those in the release
+# archives of oneTBB (beside its lib/) and Embree (in its doc/, where light/ finds EMBREE_LICENSE)
+install(FILES COPYING gpl_v3.txt README.md THIRD-PARTY-NOTICES.md DESTINATION . COMPONENT kpc)
+foreach (kpc_submodule fmt jsoncpp pareto)
+	install(FILES 3rdparty/${kpc_submodule}/LICENSE DESTINATION . RENAME LICENSE-${kpc_submodule}.txt COMPONENT kpc)
+endforeach()
+get_filename_component(kpc_tbb_root "${TBB_DIR}/../../.." ABSOLUTE)
+install(FILES "${kpc_tbb_root}/LICENSE.txt" DESTINATION . RENAME LICENSE-onetbb.txt COMPONENT kpc)
+install(FILES "${kpc_tbb_root}/third-party-programs.txt" DESTINATION . RENAME third-party-programs-onetbb.txt COMPONENT kpc)
+install(FILES "${EMBREE_LICENSE}" DESTINATION . RENAME LICENSE-embree.txt COMPONENT kpc)
+get_filename_component(kpc_embree_doc "${EMBREE_LICENSE}" DIRECTORY)
+file(GLOB kpc_embree_notices "${kpc_embree_doc}/third-party-programs*.txt")
+foreach (kpc_notice ${kpc_embree_notices})
+	get_filename_component(kpc_name "${kpc_notice}" NAME)
+	string(REPLACE "third-party-programs" "third-party-programs-embree" kpc_name "${kpc_name}")
+	install(FILES "${kpc_notice}" DESTINATION . RENAME "${kpc_name}" COMPONENT kpc)
+endforeach()
+
+string(TOLOWER "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}" kpc_system)
+set(kpc_archive "kp-compilers-${GIT_DESCRIBE}-${kpc_system}")
+if (WIN32)
+	set(kpc_archive_file "${kpc_archive}.zip")
+	set(kpc_archive_pack cf "${kpc_archive_file}" --format=zip)
+else()
+	set(kpc_archive_file "${kpc_archive}.tar.gz")
+	set(kpc_archive_pack czf "${kpc_archive_file}")
+endif()
+add_custom_target(kpc-archive
+	COMMAND ${CMAKE_COMMAND} -E rm -rf "${kpc_archive}" "${kpc_archive_file}"
+	COMMAND ${CMAKE_COMMAND} --install . --config $<CONFIG> --component kpc --prefix "${kpc_archive}"
+	COMMAND ${CMAKE_COMMAND} -E tar ${kpc_archive_pack} -- "${kpc_archive}"
+	WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+	COMMENT "Packing ${kpc_archive_file}"
+	VERBATIM)
+add_dependencies(kpc-archive kpc-bsp kpc-vis kpc-light)

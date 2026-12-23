@@ -26,6 +26,10 @@ files as oneTBB 2021.11.0's. Both archives are pinned by SHA-256.
 Each release lists the notices for code it contains from others: `third-party-programs.txt` in oneTBB's archive,
 `doc/third-party-programs*.txt` in Embree's.
 
+In a release archive these texts are beside the programs: `LICENSE-fmt.txt`, `LICENSE-jsoncpp.txt`,
+`LICENSE-pareto.txt`, `LICENSE-onetbb.txt` and `third-party-programs-onetbb.txt`, `LICENSE-embree.txt` and
+`third-party-programs-embree*.txt`, with `COPYING` and `gpl_v3.txt`.
+
 ## Used only by the tests
 
 | Component | Version | Licence | Copyright | Licence text |
