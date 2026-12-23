@@ -69,7 +69,8 @@ set_source_files_properties(light/arghrad.cc light/arghrad_keys.cc TARGET_DIRECT
 if (TARGET tests)
 	set(KPC_TEST_SOURCES tests/kingpin/kingpin_test.cc tests/kingpin/test_kingpin_engine.cc
 		tests/kingpin/test_kingpin_gamedef.cc tests/kingpin/test_kingpin_limits.cc tests/kingpin/test_kingpin_onlyents.cc
-		tests/kingpin/test_kingpin_parse.cc tests/kingpin/test_kingpin_qbsp.cc tests/kingpin/test_kingpin_textures.cc)
+		tests/kingpin/test_kingpin_parse.cc tests/kingpin/test_kingpin_qbsp.cc tests/kingpin/test_kingpin_textures.cc
+		tests/kingpin/test_kingpin_light.cc tests/kingpin/test_kingpin_lightkeys.cc)
 	target_sources(tests PRIVATE ${KPC_TEST_SOURCES} tests/kingpin/kingpin_test.hh)
 	set_source_files_properties(${KPC_TEST_SOURCES} TARGET_DIRECTORY tests PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 	# each Kingpin test writes its files in a folder of its own under the build tree

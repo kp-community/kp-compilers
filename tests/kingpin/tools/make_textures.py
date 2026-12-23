@@ -35,10 +35,17 @@ def fence(x, y):
     return (90, 90, 96, 255) if bar else (0, 0, 0, 0)
 
 
+def brick_red(x, y):
+    # red bricks 32 x 16 in courses offset by half a brick, with grey mortar between them
+    mortar = y % 16 < 2 or (x + 16 * (y // 16 % 2)) % 32 < 2
+    return (150, 150, 140, 255) if mortar else (170, 50, 40, 255)
+
+
 TEXTURES = {
     "wall": (64, 64, checker((120, 100, 80, 255), (100, 84, 66, 255))),
     "floor": (64, 64, checker((80, 80, 80, 255), (64, 64, 64, 255), 32)),
     "fence": (64, 64, fence),
+    "brick_red": (64, 64, brick_red),
     "glass": (64, 64, lambda x, y: (150, 190, 210, 128)),
     "light_warm": (64, 64, lambda x, y: (255, 200, 140, 255)),
     "light_cool": (64, 64, lambda x, y: (140, 180, 255, 255)),
