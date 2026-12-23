@@ -91,7 +91,7 @@ class Texture:
         self.rows = rows if desc & 0x20 else rows[::-1]
 
     def texel(self, s, t):
-        return self.rows[int(t) % self.height][int(s) % self.width]
+        return self.rows[math.floor(t) % self.height][math.floor(s) % self.width]
 
 
 class Face:
@@ -118,11 +118,14 @@ class Face:
             return
         # the extents as the engine's CalcSurfaceExtents works them out, in single precision
         mins, maxs = [math.inf, math.inf], [-math.inf, -math.inf]
-        for p in self.points:
-            for j in range(2):
-                v = self.vecs[j]
-                val = f32(f32(f32(f32(p[0] * v[0]) + f32(p[1] * v[1])) + f32(p[2] * v[2])) + v[3])
-                mins[j], maxs[j] = min(mins[j], val), max(maxs[j], val)
+        try:
+            for p in self.points:
+                for j in range(2):
+                    v = self.vecs[j]
+                    val = f32(f32(f32(f32(p[0] * v[0]) + f32(p[1] * v[1])) + f32(p[2] * v[2])) + v[3])
+                    mins[j], maxs[j] = min(mins[j], val), max(maxs[j], val)
+        except OverflowError:           # past single precision
+            mins = [math.inf]
         if not all(math.isfinite(v) for v in mins + maxs):
             self.outside = True
             return
@@ -199,6 +202,8 @@ def draw(bsp, camera, textures=None):
         texture = None
         if textures and face.name not in cache:
             try:
+                if ".." in face.name or ":" in face.name or face.name.startswith(("/", "\\")):
+                    raise ValueError("a name outside the texture folder")
                 cache[face.name] = Texture(os.path.join(textures, face.name + ".tga"))
             except (OSError, ValueError) as e:
                 print(f"lightshot: texture {face.name}: {e}; drawn without it", file=sys.stderr)
@@ -339,7 +344,7 @@ def main():
     try:
         bsp = bspread.Bsp.read(args.bsp)
         image, drawn, outside = draw(bsp, Camera(origin, pitch, yaw, width, height), args.textures)
-    except bspread.BspError as e:
+    except (bspread.BspError, ValueError, OverflowError) as e:
         print(f"lightshot: {e}", file=sys.stderr)
         return 2
     write_png(args.png, image)

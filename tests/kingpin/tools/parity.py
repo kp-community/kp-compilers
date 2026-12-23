@@ -14,8 +14,9 @@ Exit 0 when nothing else differs, 1 when something does, 2 when a file cannot be
     python -I tests/kingpin/tools/parity.py A.bsp B.bsp --light
 
 compares the lighting of two lit maps instead: for each group of faces (floor, walls and ceiling by their normal, and
-each texture) the mean RGB of the style-0 luxels of A and of B and their ratio B / A. It measures and exits 0; 2 when
-a file cannot be read.
+each texture) the mean RGB of the style-0 luxels of A and of B and their ratio B / A. The means take each face's whole
+lightmap rectangle, luxels outside the polygon included, and the two maps split faces differently: small or thin groups
+compare loosely; floor, walls and ceiling first. It measures and exits 0; 2 when a file cannot be read.
 """
 import argparse
 import os
@@ -303,7 +304,7 @@ def main():
         if not a.models or not b.models:
             raise bspread.BspError("a map with no models")
         differences = compare(a, b, grid(a, max(args.points, 1)))
-    except bspread.BspError as e:
+    except (bspread.BspError, ValueError, OverflowError) as e:
         print(f"parity: {e}", file=sys.stderr)
         return 2
     print(f"parity: {differences} comparisons differ")
