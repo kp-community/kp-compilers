@@ -2515,6 +2515,10 @@ void PrintEntity(const mapentity_t &entity)
 void WriteEntitiesToString()
 {
     for (auto &entity : map.entities) {
+        // Kingpin: a light's _color is written on the 0-1 scale Kingpin's game reads
+        if (qbsp_options.target_game == &gamedef_kingpin) {
+            kingpin::scale_light_color(entity.epairs);
+        }
         /* Check if entity needs to be removed */
         if (!entity.epairs.size() || IsWorldBrushEntity(entity)) {
             continue;

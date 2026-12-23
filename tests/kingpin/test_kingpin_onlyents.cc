@@ -69,6 +69,34 @@ TEST_F(kingpinOnlyents, keyChanged)
         find_class(original, "func_door_rotating").get("model"));
 }
 
+// a light's 0-255 _color is written on the 0-1 scale, as a full compile writes it
+TEST_F(kingpinOnlyents, lightColorsOnUnitScale)
+{
+    const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
+    const auto lumps = KingpinRawLumps(bsp);
+    const std::vector<uint8_t> source = KingpinReadFile(KingpinMapsDir() / "kp_onlyents.map");
+    std::string text(source.begin(), source.end());
+    // the map as checked out, with either line ending
+    std::erase(text, '\r');
+    const std::string origin = "\"origin\" \"256 256 200\"\n";
+    const size_t at = text.find(origin);
+    ASSERT_NE(at, std::string::npos);
+    text.insert(at + origin.size(), "\"_color\" \"255 220 170\"\n");
+    const fs::path map = KingpinTestDir() / "kp_onlyents_color.map";
+    KingpinWriteText(map, text);
+
+    KingpinRun({"-onlyents"}, map, bsp);
+
+    const auto updated = KingpinRawLumps(bsp);
+    for (size_t i = 1; i < lumps.size(); i++) {
+        EXPECT_EQ(updated[i], lumps[i]) << "lump " << i;
+    }
+    const std::vector<entdict_t> entities = EntData_Parse(KingpinLoad(bsp));
+    const entdict_t *light = EntData_Find(entities, "origin", "256 256 200");
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(light->get("_color"), "1 0.8627451 0.6666667");
+}
+
 // added, removed and swapped brush entities: the .bsp's models are not the .map's
 TEST_F(kingpinOnlyents, changedBrushEntitiesRefused)
 {

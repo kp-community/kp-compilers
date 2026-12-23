@@ -78,6 +78,25 @@ TEST_F(kingpinEngine, lightmapFacts)
     EXPECT_NE(body.find("4 * MAX_MAP_LIGHTING"), std::string::npos) << body;
 }
 
+// a junior (a light that lights models) takes its colour as three floats after its origin, and the renderer uses it
+// where it uses a dynamic light's colour, which is on 0-1: the scale kpc-bsp writes a light's _color on
+TEST_F(kingpinEngine, juniorColor)
+{
+    const char *dir = std::getenv("KP_ENGINE_DIR");
+    if (!dir) {
+        GTEST_SKIP() << "KP_ENGINE_DIR is not set";
+    }
+    const fs::path engine(dir);
+
+    const std::string cl_parse = engine_text(engine / "client" / "cl_parse.c");
+    const size_t read = cl_parse.find("\"%f %f %f %f %f %f %i %i\", &cl_junior_pool[k].org[0]");
+    ASSERT_NE(read, std::string::npos);
+    const std::string statement = cl_parse.substr(read, cl_parse.find(';', read) - read);
+    EXPECT_NE(statement.find("&cl_junior_pool[k].color[0]"), std::string::npos) << statement;
+    EXPECT_NE(engine_text(engine / "ref_gl" / "gl_rmdraw.c").find("lighting->light_colors[i] : dl->color"),
+        std::string::npos);
+}
+
 TEST_F(kingpinEngine, facts)
 {
     const char *dir = std::getenv("KP_ENGINE_DIR");

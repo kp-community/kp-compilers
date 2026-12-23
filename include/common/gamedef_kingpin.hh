@@ -27,6 +27,8 @@
 #include <string_view>
 #include <vector>
 
+class entdict_t;
+
 // Kingpin's contents and surface bits beyond Quake II's (game/q_shared.h)
 enum kp_contents_t : int32_t
 {
@@ -87,6 +89,13 @@ const bspversion_t *read_version(const bspversion_t *version);
 // The brush's contents from all its faces: base = what upstream took from the first non-empty face, any_face_flags =
 // the OR of every face's native surface flags.
 contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base);
+
+// As kpc-bsp writes the entity lump: the _color of a light (a classname starting with "light", as light takes it)
+// that holds three numbers within 0-255, not all within 0-1, is written on the 0-1 scale Kingpin's game reads
+// (observed from the game's behaviour): each divided by 255 and written as the shortest fixed-notation float that reads
+// back the same, so light's own 0-1 detection gives the same colour (exactly, for whole numbers). Any other _color is
+// written as it is, with a warning naming the light unless it is already 0-1.
+void scale_light_color(entdict_t &entity);
 
 // Kingpin 1.21's IBSP limits: the engine's MAX_MAP_* (qcommon/qfiles.h), one entry per limit its loaders enforce.
 // The choice between IBSP and QBSP (common/openlevel.hh) uses it.
