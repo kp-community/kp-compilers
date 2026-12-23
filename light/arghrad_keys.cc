@@ -76,6 +76,8 @@ static const std::set<std::string> light_noted{"_focus", "_distance", "angle"};
 static const std::set<std::string> worldspawn_noted{
     "_sun", "_sun_target", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2"};
 static const std::set<std::string> bmodel_noted{"_minlighta", "_ambient", "_lightmin"};
+// whether an _angwait or _angfade above 1 has been noted in this run
+static bool angle_noted = false;
 
 // the numbers of value, if it holds only finite numbers
 static std::optional<std::vector<double>> numbers(const std::string &value)
@@ -210,6 +212,7 @@ void light_worldspawn(const mbsp_t *bsp)
         return;
     }
     check_keys();
+    angle_noted = false;
 
     const entdict_t &world = WorldEnt();
 
@@ -340,7 +343,13 @@ void light_entity(const mbsp_t *bsp, light_t &light)
             }
         } else if (key == "_angwait" || key == "_angfade") {
             if (one && v->at(0) >= 0 && v->at(0) <= 2) {
-                light.anglescale.set_value(v->at(0) * 0.5, settings::source::MAP);
+                // 1 is the full cosine, the most upstream's anglescale gives
+                if (v->at(0) > 1 && !angle_noted) {
+                    angle_noted = true;
+                    logging::print("light at [{}]: \"{}\" \"{}\" above 1 is taken as 1 (noted once)\n",
+                        light.origin.value(), key, value);
+                }
+                light.anglescale.set_value(std::min(v->at(0), 1.0), settings::source::MAP);
             } else {
                 warn_light(light, key, value);
             }

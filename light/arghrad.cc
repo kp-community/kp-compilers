@@ -32,18 +32,21 @@
 namespace
 {
 // Kingpin's light defaults. The values marked "calibrated" are calibrated against the original tools' output on
-// kp_light_room.map: the bounce and surface-light scales with -classic (the floor and wall means of the room's two
-// lights; a ceiling patch of value 1,000 and 10,000; a sky window of value 100), the dirt scale so that the defaults'
-// floor and wall means stay within 25% of the original's.
+// kp_light_room.map: the bounce and surface-light scales with -classic (the floor, wall and ceiling means of the room's
+// two lights; the floor under a ceiling patch of value 1,000 and 10,000 and under a sky window of value 100), the dirt
+// scale so that the defaults' means stay within about 25% of the original's.
+// the original light's lights shine with the full cosine of the angle of incidence (observed from the original
+// tools' output)
+constexpr float default_anglescale = 1.f;
 constexpr int32_t default_extra = 2;
 constexpr int32_t default_bounces = 8;
-constexpr float default_bouncescale = 0.51f; // calibrated
+constexpr float default_bouncescale = 0.7f; // calibrated
 constexpr float default_bouncecolorscale = 0.5f;
 constexpr float default_dirtscale = 0.5f; // calibrated
 constexpr float default_dirtdepth = 128.f;
 constexpr float default_dirtangle = 88.f;
-constexpr float default_surflightscale = 0.14f; // calibrated
-constexpr float default_surflightskyscale = 0.38f; // calibrated
+constexpr float default_surflightscale = 0.115f; // calibrated
+constexpr float default_surflightskyscale = 0.36f; // calibrated
 // the brightest luxel byte
 constexpr float default_max_luxel = 196.f;
 // upstream's maxlight clamps at twice its value in luxel bytes (write.cc), its Quake II minlight adds 128 per unit
@@ -220,6 +223,7 @@ void light_defaults(const mbsp_t *bsp)
     if (!classic && !switches.noextra) {
         light_options.extra.set_value(default_extra, game);
     }
+    light_options.global_anglescale.set_value(default_anglescale, game);
     light_options.bounce.set_value(default_bounces, game);
     light_options.bouncescale.set_value(default_bouncescale, game);
     light_options.bouncecolorscale.set_value(classic ? 0.f : default_bouncecolorscale, game);

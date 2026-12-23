@@ -87,6 +87,7 @@ TEST_F(kingpinLight, defaults)
     EXPECT_FLOAT_EQ(light_options.bouncecolorscale.value(), 0.5);
     EXPECT_TRUE(light_options.bouncestyled.value());
     EXPECT_TRUE(light_options.phongallowed.value());
+    EXPECT_FLOAT_EQ(light_options.global_anglescale.value(), 1);
 }
 
 TEST_F(kingpinLight, worldspawnKeyBeatsDefault)
@@ -118,6 +119,7 @@ TEST_F(kingpinLight, classic)
     EXPECT_FLOAT_EQ(light_options.bouncecolorscale.value(), 0);
     EXPECT_FALSE(light_options.bouncestyled.value());
     EXPECT_FLOAT_EQ(light_options.maxlight.value(), 98);
+    EXPECT_FLOAT_EQ(light_options.global_anglescale.value(), 1);
 
     // the switch holds for one run only
     KingpinLight("kp_light_room.map");
