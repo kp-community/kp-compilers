@@ -110,6 +110,17 @@ TEST_F(kingpinLight, optionBeatsWorldspawnKey)
     EXPECT_EQ(light_options.bounce.value(), 3);
 }
 
+// an ambient option beats the worldspawn's _minlight, which then adds nothing
+TEST_F(kingpinLight, ambientOptionBeatsWorldspawnMinlight)
+{
+    light_text("minlight_both.map", with_worldspawn_keys(KingpinRoomMap({}), "\"_minlight\" \"50\"\n"),
+        {"-ambienta", "10"});
+    EXPECT_FLOAT_EQ(light_options.minlight.value(), 10.f / 128);
+    light_text("minlight_both.map", with_worldspawn_keys(KingpinRoomMap({}), "\"_minlight\" \"50\"\n"),
+        {"-minlight", "0.5"});
+    EXPECT_FLOAT_EQ(light_options.minlight.value(), 0.5f);
+}
+
 TEST_F(kingpinLight, classic)
 {
     KingpinLight("kp_light_room.map", {"-classic"});

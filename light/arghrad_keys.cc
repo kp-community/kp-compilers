@@ -206,6 +206,14 @@ static void check_keys()
     }
 }
 
+// the setting back to its default when the map set it; a value from the command line stays
+static void reset_map_value(settings::setting_base &setting)
+{
+    if (setting.get_source() == settings::source::MAP) {
+        setting.reset();
+    }
+}
+
 void light_worldspawn(const mbsp_t *bsp)
 {
     if (bsp->loadversion->game != &gamedef_kingpin) {
@@ -219,7 +227,7 @@ void light_worldspawn(const mbsp_t *bsp)
     // _minlight adds, as light does: kpc-bsp's per-face floor and upstream's reading of the worldspawn key are undone
     if (world.has("_minlight")) {
         undo_world_minlight(bsp, world.get_float("_minlight"));
-        light_options.minlight.reset();
+        reset_map_value(light_options.minlight);
     }
 
     // light, _ambient or _minlight (the first present; the others are ignored with a warning): added to every luxel,
@@ -246,13 +254,13 @@ void light_worldspawn(const mbsp_t *bsp)
             light_options.addminlight.set_value(true, settings::source::MAP);
         } else {
             warn_worldspawn(ambient_key, value);
-            light_options.minlight.reset();
+            reset_map_value(light_options.minlight);
         }
     }
 
     // _sun2 is not a brightness: sun2 comes only from sun2 or _sun2_light
     if (world.has("_sun2")) {
-        light_options.sun2.reset();
+        reset_map_value(light_options.sun2);
         if (world.has("sun2")) {
             light_options.set_setting("sun2", world.get("sun2"), settings::source::MAP);
         }
@@ -280,7 +288,7 @@ void light_worldspawn(const mbsp_t *bsp)
             if (const auto v = numbers(value); !v || v->size() != 3) {
                 logging::print(
                     "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, value);
-                light_options.sky_surface.reset();
+                reset_map_value(light_options.sky_surface);
             }
         } else if (key == "_sun_vector" || key == "_sun2_vector") {
             const auto v = numbers(value);
@@ -296,10 +304,10 @@ void light_worldspawn(const mbsp_t *bsp)
 
     // a sun shines only along a valid direction key: upstream's straight-down default does not apply
     if (!light_options.sunvec.is_changed()) {
-        light_options.sunlight.reset();
+        reset_map_value(light_options.sunlight);
     }
     if (!light_options.sun2vec.is_changed()) {
-        light_options.sun2.reset();
+        reset_map_value(light_options.sun2);
     }
 
     light_defaults(bsp);
