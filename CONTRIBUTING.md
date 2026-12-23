@@ -58,6 +58,10 @@ one with no effect in `kpc-light` is reported once. Light and worldspawn keys ar
 as `_FADE`) is ignored with a warning. After `kpc-bsp -onlyents`, run `kpc-light -onlyents` to put the switchable
 lights' styles back into the entity lump.
 
+A map that goes past Kingpin 1.21's limits is written as QBSP after a notice; `-ibsp` stops instead. `kpc-vis` and
+`kpc-light` decide after writing the `.bsp` (the visibility and the entity text grow), and the notice is appended to
+their log: with `-ibsp` they leave the finished IBSP file (from `kpc-light`, fully lit) and exit with 1.
+
 ## Building and testing
 
 CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, MSVC), `linux-gcc`, `linux-clang`,

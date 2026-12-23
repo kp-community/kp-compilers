@@ -224,7 +224,10 @@ int kpc_light_main(const std::vector<std::string> &args)
     const int result = light_main(all);
     if (result == 0 && !light_options.litonly.value()) {
         // light rewrites the entity text, which can grow: an IBSP file no longer open to Kingpin 1.21 becomes QBSP
-        kingpin::settle_format(fs::path(light_options.sourceMap).replace_extension("bsp"), !ibsp.value());
+        const fs::path &source = light_options.sourceMap;
+        kingpin::settle_format(fs::path(source).replace_extension("bsp"), !ibsp.value(),
+            fs::path(source).replace_filename(source.stem().string() + "-light").replace_extension("log"),
+            light_options);
     }
     return result;
 }

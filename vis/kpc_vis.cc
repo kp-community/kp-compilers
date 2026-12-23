@@ -42,7 +42,9 @@ int main(int argc, const char **argv)
         const int result = vis_main(args);
         if (result == 0) {
             // the visibility grows: an IBSP file that is no longer open to Kingpin 1.21 becomes QBSP
-            kingpin::settle_format(vis_options.sourceMap, !ibsp.value());
+            const fs::path &bsp = vis_options.sourceMap;
+            kingpin::settle_format(bsp, !ibsp.value(),
+                fs::path(bsp).replace_filename(bsp.stem().string() + "-vis").replace_extension("log"), vis_options);
         }
         return result;
     } catch (const settings::quit_after_help_exception &) {

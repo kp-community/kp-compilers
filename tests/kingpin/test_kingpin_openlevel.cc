@@ -178,30 +178,63 @@ static fs::path write_big_visibility()
     return bsp;
 }
 
+// the log settle_format appends to in these tests, removed first
+static fs::path settle_log(const fs::path &bsp)
+{
+    const fs::path log = fs::path(bsp).replace_extension("settle.log");
+    fs::remove(log);
+    return log;
+}
+
+// settle_format as kpc-vis calls it, with default log settings
+static void settle(const fs::path &bsp, bool allow_qbsp, const fs::path &log)
+{
+    settings::common_settings log_settings;
+    kingpin::settle_format(bsp, allow_qbsp, log, log_settings);
+}
+
+// how many times text is in the file
+static size_t count_in_file(const fs::path &path, std::string_view text)
+{
+    const std::vector<uint8_t> data = KingpinReadFile(path);
+    const std::string_view file(reinterpret_cast<const char *>(data.data()), data.size());
+    size_t count = 0;
+    for (size_t at = file.find(text); at != file.npos; at = file.find(text, at + text.size())) {
+        count++;
+    }
+    return count;
+}
+
 // kpc-vis: an IBSP file past the limits is rewritten as QBSP with the notice; a QBSP file is left as it is
 TEST_F(kingpinOpenLevel, settleFormat)
 {
     const fs::path bsp = write_big_visibility();
     const auto before = raw_lumps(bsp).second;
-    kingpin::settle_format(bsp, true);
+    const fs::path log = settle_log(bsp);
+    settle(bsp, true, log);
     EXPECT_EQ(KingpinLogCount("NOTICE: "), 1);
     EXPECT_EQ(KingpinLogCount("  MAX_MAP_VISIBILITY: "), 1);
+    EXPECT_EQ(count_in_file(log, "NOTICE: "), 1);
+    EXPECT_EQ(count_in_file(log, "  MAX_MAP_VISIBILITY: "), 1);
     const auto [ident, after] = raw_lumps(bsp);
     EXPECT_EQ(ident, uint32_t(Q2_QBISMIDENT));
     EXPECT_EQ(after[Q2_LUMP_VISIBILITY], before[Q2_LUMP_VISIBILITY]);
     EXPECT_EQ(KingpinLoad(bsp).loadversion, &bspver_kp_qbsp);
 
     const std::vector<uint8_t> qbsp = KingpinReadFile(bsp);
-    kingpin::settle_format(bsp, true);
-    kingpin::settle_format(bsp, false);
+    settle(bsp, true, log);
+    settle(bsp, false, log);
     EXPECT_EQ(KingpinReadFile(bsp), qbsp);
     EXPECT_EQ(KingpinLogCount("NOTICE: "), 1);
+    EXPECT_EQ(count_in_file(log, "NOTICE: "), 1);
 
     // an open IBSP file is left as it is
     const auto [open, data] = KingpinCompile("kp_rooms.map");
     const std::vector<uint8_t> ibsp = KingpinReadFile(open);
-    kingpin::settle_format(open, false);
+    const fs::path open_log = settle_log(open);
+    settle(open, false, open_log);
     EXPECT_EQ(KingpinReadFile(open), ibsp);
+    EXPECT_FALSE(fs::exists(open_log));
 }
 
 // -ibsp on kpc-vis: the file is on disk and the stop says so
@@ -209,7 +242,7 @@ TEST_F(kingpinOpenLevel, settleIbspStop)
 {
     const fs::path bsp = write_big_visibility();
     const std::vector<uint8_t> file = KingpinReadFile(bsp);
-    EXPECT_THAT([&] { kingpin::settle_format(bsp, false); },
+    EXPECT_THAT([&] { settle(bsp, false, settle_log(bsp)); },
         testing::ThrowsMessage<std::exception>(testing::AllOf(
             testing::HasSubstr("kp_rooms.bsp was written as IBSP and goes past Kingpin 1.21's limits"),
             testing::HasSubstr("MAX_MAP_VISIBILITY"))));
@@ -249,6 +282,7 @@ TEST_F(kingpinOpenLevel, lightSettles)
     EXPECT_EQ(kpc_light_main(args), 0);
     EXPECT_EQ(raw_lumps(bsp).first, uint32_t(Q2_QBISMIDENT));
     EXPECT_EQ(KingpinLogCount("NOTICE: "), 1);
+    EXPECT_EQ(count_in_file(fs::path(bsp).replace_filename("kp_rooms-light.log"), "NOTICE: "), 1);
     EXPECT_EQ(KingpinLoad(bsp).loadversion, &bspver_kp_qbsp);
 }
 
@@ -258,9 +292,9 @@ TEST_F(kingpinOpenLevel, settleTruncated)
     KingpinRun({"-qbsp"}, KingpinMapsDir() / "kp_rooms.map", bsp);
     const std::vector<uint8_t> file = KingpinReadFile(bsp);
     KingpinWriteFile(bsp, {file.begin(), file.begin() + file.size() / 2});
-    EXPECT_THAT([&] { kingpin::settle_format(bsp, true); }, refused("lies outside the file"));
+    EXPECT_THAT([&] { settle(bsp, true, settle_log(bsp)); }, refused("lies outside the file"));
     KingpinWriteFile(bsp, {file.begin(), file.begin() + 5});
-    EXPECT_THAT([&] { kingpin::settle_format(bsp, true); }, refused("is 5 bytes, shorter than a BSP header"));
+    EXPECT_THAT([&] { settle(bsp, true, settle_log(bsp)); }, refused("is 5 bytes, shorter than a BSP header"));
 }
 
 // -onlyents on a QBSP file: still QBSP, the entity lump replaced, the other 18 lumps kept

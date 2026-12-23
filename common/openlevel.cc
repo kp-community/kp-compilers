@@ -23,6 +23,7 @@
 #include <common/cmdlib.hh>
 #include <common/gamedef_kingpin.hh>
 #include <common/log.hh>
+#include <common/settings.hh>
 
 #include <algorithm>
 #include <cmath>
@@ -106,6 +107,15 @@ static std::string problem_lines(const std::vector<std::string> &problems)
     return lines;
 }
 
+// the loud notice that bsp_path, past the limits, is written as QBSP
+static void qbsp_notice(const fs::path &bsp_path, const std::vector<std::string> &problems)
+{
+    const std::string rule(80, '=');
+    logging::print("{}\nNOTICE: {} goes past Kingpin 1.21's limits:\n{}Writing {} as QBSP: Community Kingpin loads it, "
+                   "Kingpin 1.21 does not. -ibsp stops instead.\n{}\n",
+        rule, bsp_path, problem_lines(problems), bsp_path, rule);
+}
+
 const bspversion_t *write_version(const mbsp_t &bsp, const fs::path &bsp_path, bool allow_qbsp)
 {
     const std::vector<std::string> problems = open_level_problems(bsp);
@@ -115,14 +125,12 @@ const bspversion_t *write_version(const mbsp_t &bsp, const fs::path &bsp_path, b
     if (!allow_qbsp) {
         FError("{} goes past Kingpin 1.21's limits and -ibsp asks for IBSP:\n{}", bsp_path, problem_lines(problems));
     }
-    const std::string rule(80, '=');
-    logging::print("{}\nNOTICE: {} goes past Kingpin 1.21's limits:\n{}Writing {} as QBSP: Community Kingpin loads it, "
-                   "Kingpin 1.21 does not. -ibsp stops instead.\n{}\n",
-        rule, bsp_path, problem_lines(problems), bsp_path, rule);
+    qbsp_notice(bsp_path, problems);
     return &bspver_kp_qbsp;
 }
 
-void settle_format(const fs::path &bsp_path, bool allow_qbsp)
+void settle_format(
+    const fs::path &bsp_path, bool allow_qbsp, const fs::path &log_path, settings::common_settings &log_settings)
 {
     check_bsp_file(bsp_path);
     fs::path path = bsp_path;
@@ -137,12 +145,16 @@ void settle_format(const fs::path &bsp_path, bool allow_qbsp)
     if (problems.empty()) {
         return;
     }
+    // the program closed its log: the notice, or the stop, is appended to it
+    log_settings.logappend.set_value(true, settings::source::COMMANDLINE);
+    logging::init(log_path, log_settings);
     if (!allow_qbsp) {
         FError("{} was written as IBSP and goes past Kingpin 1.21's limits, and -ibsp asks for IBSP:\n{}", bsp_path,
             problem_lines(problems));
     }
-    const bspversion_t *version = write_version(bsp, bsp_path, true);
-    Q_assert(ConvertBSPFormat(&bspdata, version));
+    qbsp_notice(bsp_path, problems);
+    Q_assert(ConvertBSPFormat(&bspdata, &bspver_kp_qbsp));
     WriteBSPFile(bsp_path, &bspdata);
+    logging::close();
 }
 } // namespace kingpin
