@@ -1,0 +1,156 @@
+/*  Copyright (C) 2026 The Community Kingpin contributors
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+
+    See file, 'COPYING', for details.
+*/
+
+#include <qbsp/kpc_qbsp.hh>
+
+#include <qbsp/qbsp.hh>
+#include <common/bspfile.hh>
+#include <common/cmdlib.hh>
+#include <common/fs.hh>
+#include <common/gamedef_kingpin.hh>
+#include <common/log.hh>
+#include <common/settings.hh>
+
+#include <algorithm>
+#include <cmath>
+#include <system_error>
+
+static mbsp_t load_generic(fs::path bsp)
+{
+    bspdata_t bspdata;
+    LoadBSPFile(bsp, &bspdata);
+    ConvertBSPFormat(&bspdata, &bspver_generic);
+    return std::move(std::get<mbsp_t>(bspdata.bsp));
+}
+
+// the entity with brush model *model in entity text, by class name
+static std::string model_entity(const std::string &entities, size_t model)
+{
+    const std::string name = fmt::format("model *{}", model);
+    const size_t key = entities.find(fmt::format("\"model\" \"*{}\"", model));
+    if (key == std::string::npos) {
+        return name;
+    }
+    const size_t start = entities.rfind('{', key);
+    const size_t end = entities.find('}', key);
+    const std::string classname = "\"classname\" \"";
+    const size_t value = entities.find(classname, start == std::string::npos ? 0 : start);
+    if (value == std::string::npos || value > end) {
+        return name;
+    }
+    const size_t first = value + classname.size();
+    return fmt::format("{} ({})", entities.substr(first, entities.find('"', first) - first), name);
+}
+
+// the brush entities of the .map, compiled, must be the ones the existing .bsp was compiled with: as many, and each
+// model within 2 units per axis of the existing one (which also takes a .bsp another compiler wrote)
+static void check_models(const mbsp_t &compiled, const mbsp_t &existing, const fs::path &bsp)
+{
+    const size_t common = std::min(compiled.dmodels.size(), existing.dmodels.size());
+    for (size_t i = 1; i < common; i++) {
+        const dmodelh2_t &a = compiled.dmodels[i];
+        const dmodelh2_t &b = existing.dmodels[i];
+        for (int axis = 0; axis < 3; axis++) {
+            if (std::fabs(a.mins[axis] - b.mins[axis]) > 2 || std::fabs(a.maxs[axis] - b.maxs[axis]) > 2) {
+                FError("{} spans {} to {} in the .map but {} to {} in {}: the brush entities changed; compile the "
+                       "map without -onlyents",
+                    model_entity(compiled.dentdata, i), a.mins, a.maxs, b.mins, b.maxs, bsp);
+            }
+        }
+    }
+    if (compiled.dmodels.size() > existing.dmodels.size()) {
+        FError("{} is new in the .map ({} has {} brush entities): compile the map without -onlyents",
+            model_entity(compiled.dentdata, common), bsp, existing.dmodels.size() - 1);
+    }
+    if (compiled.dmodels.size() < existing.dmodels.size()) {
+        FError("{} of {} is gone from the .map: compile the map without -onlyents",
+            model_entity(existing.dentdata, common), bsp);
+    }
+}
+
+// -onlyents: the map is compiled into a folder beside the .bsp, for its entity text with every brush entity's model;
+// the entity lump is replaced in a copy of the .bsp, which checks the file, and the copy takes the .bsp's place once
+// the brush entities are known to be the same
+static void update_entity_lump()
+{
+    const fs::path bsp = fs::path(qbsp_options.bsp_path).replace_extension("bsp");
+    if (!fs::is_regular_file(bsp)) {
+        FError("-onlyents needs {}, compiled from the map", bsp);
+    }
+
+    const fs::path dir = fs::path(bsp).replace_filename(bsp.stem().string() + "-onlyents");
+    struct remove_on_exit
+    {
+        fs::path dir;
+        ~remove_on_exit()
+        {
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+        }
+    } cleanup{dir};
+    fs::create_directories(dir);
+
+    qbsp_options.onlyents.set_value(false, settings::source::COMMANDLINE);
+    qbsp_options.bsp_path = dir / bsp.filename();
+    ProcessFile();
+    kingpin::check_ibsp_limits(qbsp_options.bsp_path);
+    const mbsp_t compiled = load_generic(qbsp_options.bsp_path);
+
+    const fs::path updated = dir / "updated.bsp";
+    fs::copy_file(bsp, updated, fs::copy_options::overwrite_existing);
+    kingpin::replace_entity_lump(updated, compiled.dentdata);
+    check_models(compiled, load_generic(bsp), bsp);
+
+    fs::copy_file(updated, bsp, fs::copy_options::overwrite_existing);
+    qbsp_options.bsp_path = bsp;
+    logging::print("Wrote {}\n", bsp);
+}
+
+int kpc_qbsp_main(const std::vector<std::string> &args)
+{
+    std::vector<std::string> all = kingpin::default_args("kpc-bsp");
+    all.insert(all.begin(), "kpc-bsp");
+    all.insert(all.end(), args.begin(), args.end());
+    InitQBSP(all);
+
+    // -qbism, -bsp2 and the like stop in InitQBSP (two targets); -hexen2 and a target turned off stop here
+    if (qbsp_options.target_version != &bspver_q2) {
+        FError("kpc-bsp writes Kingpin maps only, not {}", *qbsp_options.target_version);
+    }
+    // the game-dependent settings InitQBSP made are Quake II's, which Kingpin shares
+    qbsp_options.target_version = &bspver_kp;
+    qbsp_options.target_game = &gamedef_kingpin;
+
+    auto start = I_FloatTime();
+    if (qbsp_options.onlyents.value()) {
+        update_entity_lump();
+    } else {
+        ProcessFile();
+        if (qbsp_options.convertmapformat.value() == conversion_t::none) {
+            kingpin::check_ibsp_limits(qbsp_options.bsp_path);
+        }
+    }
+    auto end = I_FloatTime();
+
+    logging::print("\n{:.3} seconds elapsed\n", (end - start));
+
+    logging::close();
+
+    return 0;
+}

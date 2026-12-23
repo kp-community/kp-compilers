@@ -39,6 +39,12 @@ Test maps and test textures are the project's own, each written for the rule it 
   `cmake/kpc_pins.cmake`. It refuses commit trailers, the excluded sources and methods above (this file may name them),
   private paths, and process labels in commit messages. The script holds the exact patterns.
 
+## Default arguments of the kpc programs
+
+The kpc programs put default arguments before the mapper's: `-q2bsp -basedir main -includeskip` for `kpc-bsp`,
+`-basedir main` for `kpc-vis` and `kpc-light`. A later argument overrides them (for example `-basedir` or
+`-includeskip 0`). The settings summary each program prints lists them as given.
+
 ## Building and testing
 
 CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, MSVC), `linux-gcc`, `linux-clang`,

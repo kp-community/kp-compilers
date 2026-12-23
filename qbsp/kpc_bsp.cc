@@ -1,4 +1,4 @@
-// kpc-bsp: compiles a Kingpin .map into a .bsp (upstream's qbsp program under Kingpin's name).
+// kpc-bsp: compiles a Kingpin .map into a Kingpin .bsp: Kingpin is the default game, kpc_qbsp_main runs qbsp for it.
 /*  Copyright (C) 1996-1997  Id Software, Inc.
 
     This program is free software; you can redistribute it and/or modify
@@ -18,16 +18,18 @@
     See file, 'COPYING', for details.
 */
 
-#include <qbsp/qbsp.hh>
+#include <qbsp/kpc_qbsp.hh>
+#include <common/gamedef_kingpin.hh>
 #include <common/settings.hh>
 #include <common/log.hh>
 
 int main(int argc, const char **argv)
 {
     logging::preinitialize();
+    kingpin::set_default_game(true);
 
     try {
-        return qbsp_main(argc, argv);
+        return kpc_qbsp_main(std::vector<std::string>(argv + 1, argv + argc));
     } catch (const settings::quit_after_help_exception &) {
         return 1;
     } catch (const std::exception &e) {

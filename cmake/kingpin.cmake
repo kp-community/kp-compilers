@@ -58,3 +58,6 @@ target_sources(common PRIVATE common/gamedef_kingpin.cc include/common/gamedef_k
 set_source_files_properties(common/gamedef_kingpin.cc TARGET_DIRECTORY common PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 # images above 8192 pixels per side are refused before they are decoded
 target_compile_definitions(common PRIVATE STBI_MAX_DIMENSIONS=8192)
+
+target_sources(libqbsp PRIVATE qbsp/kpc_qbsp.cc include/qbsp/kpc_qbsp.hh)
+set_source_files_properties(qbsp/kpc_qbsp.cc TARGET_DIRECTORY libqbsp PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
