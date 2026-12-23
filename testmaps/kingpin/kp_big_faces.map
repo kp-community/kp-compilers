@@ -1,4 +1,5 @@
-// kp_big_faces.map: faces up to 2048 units at texture scales 0.25 and 4, for the subdivision of faces.
+// kp_big_faces.map: faces up to 2048 units at texture scales 0.25 and 4, for the subdivision of faces, and NODRAW
+// faces of 576 x 384 units in the world and in a func_wall, which are written and so are subdivided too.
 {
 "classname" "worldspawn"
 {
@@ -48,6 +49,27 @@
 ( 2064 2064 512 ) ( 2064 2065 512 ) ( 2065 2064 512 ) kpc/wall 0 0 0 1 1 0 0 0
 ( 2064 2064 512 ) ( 2065 2064 512 ) ( 2064 2064 513 ) kpc/wall 0 0 0 1 1 0 0 0
 ( 2064 2064 512 ) ( 2064 2064 513 ) ( 2064 2065 512 ) kpc/wall 0 0 0 1 1 0 0 0
+}
+// NODRAW (surface 0x80) on every face
+{
+( 256 256 64 ) ( 256 257 64 ) ( 256 256 65 ) kpc/wall 0 0 0 1 1 0 128 0
+( 256 256 64 ) ( 256 256 65 ) ( 257 256 64 ) kpc/wall 0 0 0 1 1 0 128 0
+( 256 256 64 ) ( 257 256 64 ) ( 256 257 64 ) kpc/wall 0 0 0 1 1 0 128 0
+( 832 320 448 ) ( 832 321 448 ) ( 833 320 448 ) kpc/wall 0 0 0 1 1 0 128 0
+( 832 320 448 ) ( 833 320 448 ) ( 832 320 449 ) kpc/wall 0 0 0 1 1 0 128 0
+( 832 320 448 ) ( 832 320 449 ) ( 832 321 448 ) kpc/wall 0 0 0 1 1 0 128 0
+}
+}
+// func_wall, NODRAW on every face
+{
+"classname" "func_wall"
+{
+( 256 1024 64 ) ( 256 1025 64 ) ( 256 1024 65 ) kpc/wall 0 0 0 1 1 0 128 0
+( 256 1024 64 ) ( 256 1024 65 ) ( 257 1024 64 ) kpc/wall 0 0 0 1 1 0 128 0
+( 256 1024 64 ) ( 257 1024 64 ) ( 256 1025 64 ) kpc/wall 0 0 0 1 1 0 128 0
+( 832 1088 448 ) ( 832 1089 448 ) ( 833 1088 448 ) kpc/wall 0 0 0 1 1 0 128 0
+( 832 1088 448 ) ( 833 1088 448 ) ( 832 1088 449 ) kpc/wall 0 0 0 1 1 0 128 0
+( 832 1088 448 ) ( 832 1088 449 ) ( 832 1089 448 ) kpc/wall 0 0 0 1 1 0 128 0
 }
 }
 {
