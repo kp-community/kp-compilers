@@ -288,7 +288,7 @@ inline std::shared_ptr<archive_like> addArchiveInternal(const path &p, bool exte
             } else {
                 logging::funcprint("WARNING: no idea what to do with archive '{}'\n", p);
             }
-        } catch (std::exception e) {
+        } catch (const std::exception &e) {
             logging::funcprint("WARNING: unable to load archive '{}': {}\n", p, e.what());
         }
     }
