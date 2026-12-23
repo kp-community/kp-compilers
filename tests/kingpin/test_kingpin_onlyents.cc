@@ -82,30 +82,51 @@ TEST_F(kingpinOnlyents, changedBrushEntitiesRefused)
     }
 }
 
-// a damaged .bsp is refused and left as it is
+// a damaged .bsp is refused with a message naming the file and the fault, and left as it is
 TEST_F(kingpinOnlyents, damagedBspRefused)
 {
     const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
     const std::vector<uint8_t> file = KingpinReadFile(bsp);
     const fs::path map = KingpinMapsDir() / "kp_onlyents_key.map";
 
-    for (size_t size : {size_t(100), file.size() / 2}) {
-        SCOPED_TRACE(size);
-        const std::vector<uint8_t> truncated(file.begin(), file.begin() + size);
-        KingpinWriteFile(bsp, truncated);
-        EXPECT_THROW(KingpinRun({"-onlyents"}, map, bsp), std::exception);
-        EXPECT_EQ(KingpinReadFile(bsp), truncated);
-    }
-    {
-        SCOPED_TRACE("a lump past the end");
-        std::vector<uint8_t> damaged = file;
-        // the texinfo lump's offset
-        const uint32_t past = uint32_t(file.size() + 100);
+    auto u32 = [](std::vector<uint8_t> data, size_t at, uint32_t value) {
         for (int i = 0; i < 4; i++) {
-            damaged[8 + 8 * 5 + i] = uint8_t(past >> (8 * i));
+            data[at + i] = uint8_t(value >> (8 * i));
         }
+        return data;
+    };
+    // the texinfo lump's offset and length
+    const size_t texinfo = 8 + 8 * 5;
+    const std::pair<std::vector<uint8_t>, std::string> cases[] = {
+        {{file.begin(), file.begin() + 100}, "is 100 bytes, shorter than an IBSP header (160 bytes)"},
+        {{file.begin(), file.begin() + file.size() / 2}, "lies outside the file"},
+        // "QBSP"
+        {u32(file, 0, 0x50534251), "is not an IBSP version 38 file"},
+        {u32(file, 4, 39), "is not an IBSP version 38 file"},
+        {u32(file, texinfo, uint32_t(file.size() + 100)), "lump 5 (texinfos) lies outside the file"},
+        {u32(u32(file, texinfo, 0xfffffff0), texinfo + 4, 0x20), "lump 5 (texinfos) wraps"},
+        {u32(u32(file, texinfo, 0x80000000), texinfo + 4, 0x80000000), "does not fit in 32 bits"},
+    };
+    for (const auto &[damaged, fault] : cases) {
+        SCOPED_TRACE(fault);
         KingpinWriteFile(bsp, damaged);
-        EXPECT_THROW(KingpinRun({"-onlyents"}, map, bsp), std::exception);
+        EXPECT_THAT([&] { KingpinRun({"-onlyents"}, map, bsp); },
+            testing::ThrowsMessage<std::exception>(
+                testing::AllOf(testing::HasSubstr("kp_onlyents.bsp"), testing::HasSubstr(fault))));
         EXPECT_EQ(KingpinReadFile(bsp), damaged);
     }
+}
+
+// a folder in the work folder's place is reported and kept
+TEST_F(kingpinOnlyents, existingWorkFolderKept)
+{
+    const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
+    const std::vector<uint8_t> file = KingpinReadFile(bsp);
+    const fs::path mine = KingpinTestDir() / "kp_onlyents-onlyents" / "notes.txt";
+    KingpinWriteText(mine, "the mapper's");
+
+    EXPECT_THAT([&] { KingpinRun({"-onlyents"}, KingpinMapsDir() / "kp_onlyents_key.map", bsp); },
+        testing::ThrowsMessage<std::exception>(testing::HasSubstr("exists: remove it and run -onlyents again")));
+    EXPECT_TRUE(fs::is_regular_file(mine));
+    EXPECT_EQ(KingpinReadFile(bsp), file);
 }

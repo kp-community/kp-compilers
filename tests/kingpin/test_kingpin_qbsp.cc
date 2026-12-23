@@ -18,7 +18,7 @@
 */
 
 // Kingpin's brush contents, surface flags and faces. The numbers are the contents and flags of Kingpin maps, as
-// observed from the original tools' output on the same maps.
+// observed from the original tools' output.
 
 #include "kingpin_test.hh"
 
@@ -83,14 +83,6 @@ TEST_F(kingpinQbsp, hintAndSkipFaces)
     for (const mface_t &face : data.dfaces) {
         EXPECT_EQ(Face_Texinfo(&data, &face)->flags.native_q2 & 0x300, 0);
     }
-    // the texinfo is kept
-    bool hint = false, skip = false;
-    for (const mtexinfo_t &texinfo : data.texinfo) {
-        hint |= texinfo.flags.native_q2 == 0x100;
-        skip |= texinfo.flags.native_q2 == 0x200;
-    }
-    EXPECT_TRUE(hint);
-    EXPECT_TRUE(skip);
 }
 
 TEST_F(kingpinQbsp, contentsBitWithoutType)
@@ -313,9 +305,30 @@ TEST_F(kingpinQbsp, clipBrushes)
     EXPECT_EQ(KingpinBrushContents(data, {1316, 416, 32}), 0x8020000);
     EXPECT_EQ(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {1316, 80, 64}, {0, 0, 1}), nullptr);
     EXPECT_EQ(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {1316, 416, 64}, {0, 0, 1}), nullptr);
+
+    // the clip contents are in the leaves inside the clip brushes only
+    EXPECT_EQ(KingpinLeaf(data, {1316, 80, 32})->contents, 0x8010000);
+    EXPECT_EQ(KingpinLeaf(data, {1316, 416, 32})->contents, 0x8020000);
+    EXPECT_EQ(KingpinLeaf(data, {1200, 256, 32})->contents, 0);
 }
 
-// upstream's behaviour: an origin brush in the world is left out with a warning
+// an areaportal's sides keep the mapper's texinfo: no skip texinfo, no face, the areas as before
+TEST_F(kingpinQbsp, areaportalSides)
+{
+    const auto [bsp, data] = KingpinCompile("kp_rooms.map");
+
+    for (const mtexinfo_t &texinfo : data.texinfo) {
+        EXPECT_NE(texinfo.texturename, "skip");
+    }
+    // the portal fills the doorway between rooms A and B, x 512 to 528
+    EXPECT_EQ(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {512, 256, 64}, {-1, 0, 0}), nullptr);
+    EXPECT_EQ(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {528, 256, 64}, {1, 0, 0}), nullptr);
+    EXPECT_EQ(data.dareas.size(), 3);
+    EXPECT_EQ(data.dareaportals.size(), 3);
+}
+
+// an origin brush in the world is left out with upstream's warning, where the original tools stop (observed from the
+// original tools' output)
 TEST_F(kingpinQbsp, originBrushInWorld)
 {
     const fs::path map = KingpinTestDir() / "origin_in_world.map";

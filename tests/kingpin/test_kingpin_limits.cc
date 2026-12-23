@@ -223,5 +223,9 @@ TEST_F(kingpinLimits, brushes)
         EXPECT_EQ(data.dbrushes.size(), 8192);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_BRUSHES"), 1);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 1);
+        EXPECT_EQ(
+            KingpinLogCount("WARNING: MAX_MAP_BRUSHES: 8192 brushes, more than the 8191 the engine loads: Kingpin "
+                            "will not load this map"),
+            1);
     }
 }

@@ -17,11 +17,12 @@
     See file, 'COPYING', for details.
 */
 
-// Game folders and the texture lookup: Kingpin's renderer looks for textures/NAME.tga, then .png, then .jpg, loose
-// or in a pak, and the compiler takes a texture's size the same way.
+// Game folders and the texture lookup: Kingpin's renderer reports the size of textures/NAME.tga when there is one, else
+// the .png's, else the .jpg's, loose or in a pak, and the compiler takes a texture's size the same way.
 
 #include "kingpin_test.hh"
 
+#include <common/fs.hh>
 #include <qbsp/map.hh>
 #include <qbsp/qbsp.hh>
 
@@ -131,12 +132,49 @@ TEST_F(kingpinTextures, tgaTooLarge)
     }
 }
 
+// a pak whose directory or an entry lies outside the file is refused with the fault; a name filling its 56 bytes is
+// read as those 56 bytes
 TEST_F(kingpinTextures, damagedPakRefused)
 {
-    const fs::path game = KingpinTestDir() / "game";
-    KingpinWriteFile(game / "pak0.pak", {'P', 'A', 'K', '?', 12, 0, 0, 0, 64, 0, 0, 0});
+    auto u32 = [](std::vector<uint8_t> &data, size_t at, uint32_t value) {
+        for (int i = 0; i < 4; i++) {
+            data[at + i] = uint8_t(value >> (8 * i));
+        }
+    };
+    const fs::path tga = KingpinTestDir() / "paktex.tga";
+    KingpinWriteTga(tga, 32, 64);
+    const std::vector<uint8_t> image = KingpinReadFile(tga);
 
-    KingpinCompile("kp_textures.map", {"-path", game.string()});
-    EXPECT_EQ(KingpinLogCount("unable to load archive"), 1);
-    EXPECT_EQ(texture_size("kpc/paktex"), (std::pair{0, 0}));
+    const std::vector<uint8_t> bad_magic{'P', 'A', 'K', '?', 12, 0, 0, 0, 64, 0, 0, 0};
+    std::vector<uint8_t> directory_past_end{'P', 'A', 'C', 'K', 0, 0, 0, 0, 64, 0, 0, 0};
+    u32(directory_past_end, 4, 1000);
+    // one entry: the image at offset 12, then its 64-byte directory entry, whose offset field is at 12 + size + 56
+    const fs::path good = KingpinTestDir() / "good.pak";
+    KingpinWritePak(good, {{"textures/kpc/paktex.tga", image}});
+    std::vector<uint8_t> entry_past_end = KingpinReadFile(good);
+    u32(entry_past_end, 12 + image.size() + 56, uint32_t(entry_past_end.size()));
+
+    for (const auto &[name, pak, fault] : {std::tuple{"bad_magic", bad_magic, "Bad magic"},
+             std::tuple{"directory_past_end", directory_past_end, "Directory outside the file"},
+             std::tuple{"entry_past_end", entry_past_end, "File data outside the file"}}) {
+        SCOPED_TRACE(name);
+        const fs::path game = KingpinTestDir() / name;
+        KingpinWriteFile(game / "pak0.pak", pak);
+
+        KingpinCompile("kp_textures.map", {"-path", game.string()});
+        EXPECT_EQ(KingpinLogCount(fault), 1);
+        EXPECT_EQ(texture_size("kpc/paktex"), (std::pair{0, 0}));
+    }
+
+    {
+        SCOPED_TRACE("a 56-byte name with no terminator");
+        const std::string name = "textures/kpc/" + std::string(39, 'n') + ".tga";
+        ASSERT_EQ(name.size(), 56);
+        const fs::path game = KingpinTestDir() / "long_name";
+        KingpinWritePak(game / "pak0.pak", {{name, image}});
+
+        KingpinCompile("kp_textures.map", {"-path", game.string()});
+        EXPECT_EQ(fs::load(name), image);
+    }
+    EXPECT_EQ(KingpinLogCount("unable to load archive"), 3);
 }

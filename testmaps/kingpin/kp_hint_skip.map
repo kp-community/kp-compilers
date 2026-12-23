@@ -1,5 +1,5 @@
-// kp_hint_skip.map: surface 0x100 is hint and 0x200 is skip: a brush with either on every face has no contents and
-// no faces, and its texinfo is kept.
+// kp_hint_skip.map: surface 0x100 is hint and 0x200 is skip: a world brush with either on every face has no contents
+// and no faces.
 // Test brushes are 32 x 32 x 128 boxes; slot k has its corner at (32 + 64 (k mod 7), 32 + 96 (k div 7), 32)
 // and its centre at (48 + 64 (k mod 7), 48 + 96 (k div 7), 96). Faces are written -X, -Y, -Z, +Z, +Y, +X.
 {

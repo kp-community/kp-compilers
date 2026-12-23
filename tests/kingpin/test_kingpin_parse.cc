@@ -102,12 +102,16 @@ TEST_F(kingpinParse, valve220)
         SCOPED_TRACE(k);
         const mbsp_t &standard = k < 14 ? alpha : bits;
         const qvec3d centre = KingpinSlot(k);
+        ASSERT_TRUE(KingpinBrushContents(valve, centre).has_value());
         EXPECT_EQ(KingpinBrushContents(valve, centre), KingpinBrushContents(standard, centre));
         EXPECT_EQ(KingpinLeaf(valve, centre)->contents, KingpinLeaf(standard, centre)->contents);
         for (const qvec3d &normal : normals) {
             const qvec3d point = centre + qvec3d{normal[0] * 16, normal[1] * 16, normal[2] * 64};
             const mtexinfo_t *a = KingpinFaceTexinfo(valve, point, normal);
             const mtexinfo_t *b = KingpinFaceTexinfo(standard, point, normal);
+            if (normal[2] > 0) {
+                ASSERT_NE(a, nullptr);
+            }
             ASSERT_EQ(a == nullptr, b == nullptr);
             if (a) {
                 EXPECT_EQ(a->flags.native_q2, b->flags.native_q2);
