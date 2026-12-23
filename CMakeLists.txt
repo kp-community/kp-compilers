@@ -190,6 +190,7 @@ endif ()
 if(NOT DISABLE_DOCS)
 	add_subdirectory(docs)
 endif ()
+include(kingpin)
 
 install(FILES README.md DESTINATION .)
 
