@@ -1,5 +1,6 @@
-# Builds kpc-bsp, kpc-vis and kpc-light and runs the tests through tools/kpc-build.* (Windows; Linux with clang), and
-# checks what this fork adds with tools/kpc-scrub.py, on every push and pull request. Run by hand (workflow_dispatch),
+# Builds kpc-bsp, kpc-vis and kpc-light and runs the tests through tools/kpc-build.* (Windows; Linux with clang), packs
+# the release archive of each (target kpc-archive) and keeps it as the run's artifact, and checks what this fork adds
+# with tools/kpc-scrub.py, on every push and pull request. Run by hand (workflow_dispatch),
 # it is the pre-release check: the same jobs, and Linux with gcc and with the sanitizers too.
 # Embree and oneTBB are fetched by the build scripts into KPC_DEPS, cached by the hash of cmake/kpc_pins.cmake.
 # Third-party actions are pinned by commit; the version is in the comment beside each.
@@ -38,6 +39,12 @@ jobs:
           Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44 -no_logo'
           ./tools/kpc-build.ps1 win64-release
+          cmake --build --preset win64-release --target kpc-archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kp-compilers-windows-amd64
+          path: build/win64-release/kp-compilers-*.zip
+          if-no-files-found: error
 
   linux:
     name: Linux (linux-clang)
@@ -67,6 +74,13 @@ jobs:
           key: kpc-deps-${{ runner.os }}-${{ hashFiles('cmake/kpc_pins.cmake') }}
       - name: Build and test
         run: tools/kpc-build.sh linux-clang
+      - name: Pack the release archive
+        run: cmake --build --preset linux-clang --target kpc-archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kp-compilers-linux-x86_64
+          path: build/linux-clang/kp-compilers-*.tar.gz
+          if-no-files-found: error
 
   # The pre-release check's Linux builds, run by hand only: gcc with every test, and gcc with the sanitizers on
   # Kingpin's tests only (upstream's are not clean under the sanitizers, and run in full in the other builds).
