@@ -139,7 +139,9 @@ static std::vector<uint8_t> with_bspx(
     for (size_t i = 0; i < lumps.size(); i++) {
         const size_t entry = bspx + 8 + 32 * i;
         std::memcpy(file.data() + entry, lumps[i].first.data(), lumps[i].first.size());
-        file = KingpinWithU32(std::move(file), entry + 24, uint32_t(file.size()));
+        // the size read before the call: the argument moved from file may be made first
+        const uint32_t offset = uint32_t(file.size());
+        file = KingpinWithU32(std::move(file), entry + 24, offset);
         file = KingpinWithU32(std::move(file), entry + 28, uint32_t(lumps[i].second.size()));
         file.insert(file.end(), lumps[i].second.begin(), lumps[i].second.end());
         file.resize((file.size() + 3) & ~size_t(3), 0);
@@ -189,7 +191,8 @@ TEST_F(kingpinOnlyents, bspxEntryOutsideFileEndsDirectory)
     const std::vector<uint8_t> kept{9, 8, 7, 6};
     std::vector<uint8_t> file =
         with_bspx(compiled, {{"KEPT", kept}, {"OUTSIDE", {1, 2, 3, 4}}, {"AFTER", {5, 6, 7, 8}}});
-    file = KingpinWithU32(std::move(file), bspx_directory(compiled) + 8 + 32 + 24, uint32_t(file.size() + 4));
+    const uint32_t outside = uint32_t(file.size() + 4);
+    file = KingpinWithU32(std::move(file), bspx_directory(compiled) + 8 + 32 + 24, outside);
     KingpinWriteFile(bsp, file);
 
     kingpin::replace_entity_lump(bsp, before.dentdata);
