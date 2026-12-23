@@ -1,5 +1,6 @@
-# Builds kpc-bsp, kpc-vis and kpc-light and runs the tests through tools/kpc-build.* (Windows; Linux with gcc and
-# clang; Linux with AddressSanitizer on Kingpin's tests), and checks what this fork adds with tools/kpc-scrub.py.
+# Builds kpc-bsp, kpc-vis and kpc-light and runs the tests through tools/kpc-build.* (Windows; Linux with clang), and
+# checks what this fork adds with tools/kpc-scrub.py, on every push and pull request. Run by hand (workflow_dispatch),
+# it is the pre-release check: the same jobs, and Linux with gcc and with the sanitizers too.
 # Embree and oneTBB are fetched by the build scripts into KPC_DEPS, cached by the hash of cmake/kpc_pins.cmake.
 # Third-party actions are pinned by commit; the version is in the comment beside each.
 name: Kingpin
@@ -7,6 +8,7 @@ name: Kingpin
 on:
   - push
   - pull_request
+  - workflow_dispatch
 
 permissions:
   contents: read
@@ -15,6 +17,7 @@ jobs:
   windows:
     name: Windows (win64-release)
     runs-on: windows-2022
+    timeout-minutes: 60
     env:
       KPC_DEPS: C:\kpc-deps
     steps:
@@ -23,26 +26,24 @@ jobs:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        with:
-          arch: x64
-          toolset: '14.44'
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.KPC_DEPS }}
           key: kpc-deps-${{ runner.os }}-${{ hashFiles('cmake/kpc_pins.cmake') }}
+      # the MSVC 14.44 x64 environment of the newest Visual Studio with the C++ tools, then the build in it
       - name: Build and test
         shell: pwsh
-        run: ./tools/kpc-build.ps1 win64-release
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44 -no_logo'
+          ./tools/kpc-build.ps1 win64-release
 
   linux:
-    name: Linux (${{ matrix.preset }})
+    name: Linux (linux-clang)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container: ubuntu:26.04
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [linux-gcc, linux-clang]
     env:
       KPC_DEPS: /opt/kpc-deps
     steps:
@@ -51,7 +52,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            gcc g++ clang llvm cmake ninja-build git python3 curl ca-certificates coreutils tar gzip
+            gcc g++ clang llvm cmake ninja-build git python3 curl ca-certificates
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
@@ -65,13 +66,24 @@ jobs:
           path: ${{ env.KPC_DEPS }}
           key: kpc-deps-${{ runner.os }}-${{ hashFiles('cmake/kpc_pins.cmake') }}
       - name: Build and test
-        run: tools/kpc-build.sh ${{ matrix.preset }}
+        run: tools/kpc-build.sh linux-clang
 
-  # Kingpin's tests only: upstream's are not free of leaks and undefined behaviour, and run in full in the other jobs.
-  sanitizers:
-    name: Linux (linux-asan, Kingpin's tests)
+  # The pre-release check's Linux builds, run by hand only: gcc with every test, and gcc with the sanitizers on
+  # Kingpin's tests only (upstream's are not clean under the sanitizers, and run in full in the other builds).
+  pre-release:
+    name: Linux (${{ matrix.preset }}, pre-release)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container: ubuntu:26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: linux-gcc
+            filter: ''
+          - preset: linux-asan
+            filter: 'kingpin*'
     env:
       KPC_DEPS: /opt/kpc-deps
     steps:
@@ -79,7 +91,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            gcc g++ cmake ninja-build git python3 curl ca-certificates coreutils tar gzip
+            gcc g++ cmake ninja-build git python3 curl ca-certificates
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
@@ -92,11 +104,12 @@ jobs:
           path: ${{ env.KPC_DEPS }}
           key: kpc-deps-${{ runner.os }}-${{ hashFiles('cmake/kpc_pins.cmake') }}
       - name: Build and test
-        run: tools/kpc-build.sh linux-asan 'kingpin*'
+        run: tools/kpc-build.sh ${{ matrix.preset }} '${{ matrix.filter }}'
 
   scrub:
     name: Scrub
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
