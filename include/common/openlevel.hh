@@ -21,6 +21,7 @@
 
 #include <common/bspfile.hh>
 #include <common/fs.hh>
+#include <common/gamedef_kingpin.hh>
 
 #include <string>
 #include <vector>
@@ -29,7 +30,8 @@ namespace kingpin
 {
 // Each way the map goes past what Kingpin 1.21 loads, one line each, e.g. "MAX_MAP_BRUSHES: 8192 brushes, more than
 // the 8191 Kingpin 1.21 loads": every ibsp_limits() row its lump exceeds (counted as the IBSP file would hold it: the
-// entity text with its terminator, bytes for the visibility), and more than 32768 clusters. Empty: the map is open.
+// entity text with its terminator, bytes for the visibility), more than 32768 clusters, and a node or leaf whose
+// bounds reach outside a signed 16-bit number. Empty: the map is open.
 std::vector<std::string> open_level_problems(const mbsp_t &bsp);
 // The version a Kingpin map is written in: bspver_kp when it is open; else, when allow_qbsp, bspver_kp_qbsp after a
 // loud notice naming bsp_path and every problem; else a stop (FError) naming them and saying -ibsp asked for IBSP.

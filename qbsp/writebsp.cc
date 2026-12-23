@@ -420,7 +420,7 @@ static void WriteBSPFile()
 
     const size_t num_faces = std::get<mbsp_t>(bspdata.bsp).dfaces.size();
 
-    extern const bspversion_t bspver_kp; // Kingpin: IBSP while open to Kingpin 1.21, else QBSP or a stop
+    // Kingpin: IBSP while the map is open to Kingpin 1.21, else QBSP (or a stop with -ibsp)
     if (qbsp_options.target_version == &bspver_kp) {
         qbsp_options.target_version = kingpin::write_version(
             std::get<mbsp_t>(bspdata.bsp), qbsp_options.bsp_path, qbsp_options.allow_upgrade.value());
