@@ -2271,6 +2271,35 @@ void ProcessMapBrushes()
                 }
             }
 
+            // engines start a face's texture bounds at 999999 and -99999, so a side whose texture coordinates are far
+            // from zero is moved back by whole texture sizes (the texture wraps, so it looks the same)
+            for (auto &brush : entity.mapbrushes) {
+                for (auto &f : brush.faces) {
+                    maptexinfo_t texInfoNew = f.get_texinfo();
+                    bool moved = false;
+                    for (size_t i = 0; i < 2; i++) {
+                        double lo = VECT_MAX, hi = -VECT_MAX;
+                        for (auto &p : f.winding) {
+                            const double v = qv::dot(p, texInfoNew.vecs.row(i).xyz()) + texInfoNew.vecs.at(i, 3);
+                            lo = std::min(lo, v);
+                            hi = std::max(hi, v);
+                        }
+                        if (lo < -32768 || hi > 32768) {
+                            const auto &meta = map.load_image_meta(f.texname);
+                            const double size =
+                                meta && meta->width && meta->height ? (i ? meta->height : meta->width) : 4096;
+                            const double shift = std::floor((lo + hi) / 2 / size) * size;
+                            texInfoNew.vecs.at(i, 3) -= shift;
+                            moved |= shift != 0;
+                        }
+                    }
+                    if (moved) {
+                        texInfoNew.outputnum = std::nullopt;
+                        f.texinfo = FindTexinfo(texInfoNew, f.get_plane());
+                    }
+                }
+            }
+
             // remove windings, we no longer need them
             if (!entity.epairs.get_int("_super_detail")) {
                 for (auto &brush : entity.mapbrushes) {
