@@ -377,6 +377,7 @@ void scale_light_color(entdict_t &entity)
     }
     std::string written;
     for (float f : color) {
+        // a float within 0-1 takes at most 47 characters in fixed notation
         char text[64];
         auto [end, ec] = std::to_chars(text, text + sizeof(text), f / 255.f, std::chars_format::fixed);
         Q_assert(ec == std::errc{});
