@@ -340,6 +340,10 @@ static ibsp_file_t read_ibsp(const fs::path &bsp)
     if (file.data.size() < ibsp_header_size) {
         FError("{} is {} bytes, shorter than an IBSP header ({} bytes)", bsp, file.data.size(), ibsp_header_size);
     }
+    // upstream's reader takes the offsets as signed 32-bit numbers
+    if (file.data.size() > size_t(INT32_MAX)) {
+        FError("{} is {} bytes, more than an IBSP file can address ({} bytes)", bsp, file.data.size(), INT32_MAX);
+    }
     imemstream stream(file.data.data(), file.data.size());
     stream >> endianness<std::endian::little>;
     stream >= file.header;
@@ -347,7 +351,8 @@ static ibsp_file_t read_ibsp(const fs::path &bsp)
         FError("{} is not an IBSP version 38 file", bsp);
     }
     for (size_t i = 0; i < file.header.lumps.size(); i++) {
-        const uint32_t offset = file.header.lumps[i].fileofs, length = file.header.lumps[i].filelen;
+        const uint32_t offset = file.header.lumps[i].fileofs;
+        const uint32_t length = file.header.lumps[i].filelen;
         if (uint64_t(offset) + length > UINT32_MAX) {
             FError("{}: {} wraps: offset {} plus length {} does not fit in 32 bits", bsp, lump_name(i), offset, length);
         }
