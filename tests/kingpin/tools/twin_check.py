@@ -7,7 +7,7 @@ test of that (tests/loaders/formats/bsp.py, lossless):
 a Python with the packages of the engine's tests/requirements.txt). Every NAME.bsp present in both --ibsp and --qbsp
 is one pair: bspread reads both, the --ibsp file as IBSP and the --qbsp file as QBSP, and lossless() finds nothing
 between them (the seven widened lumps hold the same values, and the QBSP file narrowed back builds the IBSP file byte
-for byte).
+for byte). A NAME.bsp in only one of the folders is a failed pair.
 
 Prints one row per pair and the problems under it; exit 1 when a pair fails, 2 when the check cannot run.
 """
@@ -47,13 +47,18 @@ def main():
     def maps(folder):
         return {f[:-4] for f in os.listdir(folder) if f.lower().endswith(".bsp")}
 
-    names = sorted(maps(args.ibsp) & maps(args.qbsp))
-    if not names:
+    ibsp, qbsp = maps(args.ibsp), maps(args.qbsp)
+    names = sorted(ibsp | qbsp)
+    if not ibsp & qbsp:
         stop(f"no NAME.bsp in both {args.ibsp} and {args.qbsp}")
 
     rows, problems = [], {}
     for name in names:
         p = problems[name] = []
+        if name not in ibsp or name not in qbsp:
+            p.append(f"{name}.bsp is only in {args.ibsp if name in ibsp else args.qbsp}")
+            rows.append((name, "FAIL"))
+            continue
         files = {}
         # bspread first: lossless() is given only two maps it reads, of the right layouts
         for layout, folder in (("IBSP", args.ibsp), ("QBSP", args.qbsp)):
