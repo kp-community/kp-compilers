@@ -20,6 +20,7 @@
 
 #include <vis/vis.hh>
 #include <common/gamedef_kingpin.hh>
+#include <common/openlevel.hh>
 #include <common/settings.hh>
 #include <common/log.hh>
 
@@ -27,13 +28,23 @@ int main(int argc, const char **argv)
 {
     logging::preinitialize();
     kingpin::set_default_game(true);
+    // registered into upstream's settings, which vis_main resets
+    static const settings::setting_group kingpin_format{
+        "Kingpin map format", 0, settings::expected_source::commandline};
+    static settings::setting_bool ibsp{&vis_options, "ibsp", false, &kingpin_format,
+        "stop instead of rewriting the map as QBSP when its visibility goes past Kingpin 1.21's limits"};
 
     try {
         // the program's name, Kingpin's default arguments, then the mapper's
         std::vector<std::string> args = kingpin::default_args("kpc-vis");
         args.insert(args.begin(), argv[0]);
         args.insert(args.end(), argv + 1, argv + argc);
-        return vis_main(args);
+        const int result = vis_main(args);
+        if (result == 0) {
+            // the visibility grows: an IBSP file that is no longer open to Kingpin 1.21 becomes QBSP
+            kingpin::settle_format(vis_options.sourceMap, !ibsp.value());
+        }
+        return result;
     } catch (const settings::quit_after_help_exception &) {
         return 1;
     } catch (const std::exception &e) {
