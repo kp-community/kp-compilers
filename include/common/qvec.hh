@@ -61,7 +61,7 @@ public:
         // special case for single argument
         if constexpr (count == 1) {
             for (auto &e : v)
-                ((e = a, true) || ...);
+                ((e = a), ...);
         }
         // multiple arguments; copy up to min(N, `count`),
         // leave `count` -> N as zeroes

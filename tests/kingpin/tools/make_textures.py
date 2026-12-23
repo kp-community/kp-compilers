@@ -43,6 +43,7 @@ def brick_red(x, y):
 
 TEXTURES = {
     "wall": (64, 64, checker((120, 100, 80, 255), (100, 84, 66, 255))),
+    "far": (96, 80, checker((90, 130, 90, 255), (70, 104, 70, 255))),
     "floor": (64, 64, checker((80, 80, 80, 255), (64, 64, 64, 255), 32)),
     "fence": (64, 64, fence),
     "brick_red": (64, 64, brick_red),

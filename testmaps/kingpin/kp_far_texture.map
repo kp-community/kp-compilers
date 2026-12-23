@@ -1,5 +1,6 @@
-// kp_far_texture.map: a sealed room whose +x wall has texture offsets -200000 and 1200000, so its inner face's
-// texture coordinates lie past the engine's starting bounds (999999 and -99999) unless qbsp moves them back.
+// kp_far_texture.map: a sealed room whose +x wall (kpc/far, 96 x 80) has texture offsets -200003 and 1200007, so its
+// inner face's texture coordinates lie past the engine's starting bounds (999999 and -99999) unless qbsp moves them
+// back by whole widths and heights; the ceiling's offsets 50000 and -50000 lie inside the bounds and are kept.
 {
 "classname" "worldspawn"
 {
@@ -13,7 +14,7 @@
 {
 ( -16 -16 256 ) ( -16 -15 256 ) ( -16 -16 257 ) kpc/floor 0 0 0 1 1 0 0 0
 ( -16 -16 256 ) ( -16 -16 257 ) ( -15 -16 256 ) kpc/floor 0 0 0 1 1 0 0 0
-( -16 -16 256 ) ( -15 -16 256 ) ( -16 -15 256 ) kpc/floor 0 0 0 1 1 0 0 0
+( -16 -16 256 ) ( -15 -16 256 ) ( -16 -15 256 ) kpc/floor 50000 -50000 0 1 1 0 0 0
 ( 272 272 272 ) ( 272 273 272 ) ( 273 272 272 ) kpc/floor 0 0 0 1 1 0 0 0
 ( 272 272 272 ) ( 273 272 272 ) ( 272 272 273 ) kpc/floor 0 0 0 1 1 0 0 0
 ( 272 272 272 ) ( 272 272 273 ) ( 272 273 272 ) kpc/floor 0 0 0 1 1 0 0 0
@@ -27,7 +28,7 @@
 ( 0 272 256 ) ( 0 272 257 ) ( 0 273 256 ) kpc/wall 0 0 0 1 1 0 0 0
 }
 {
-( 256 -16 0 ) ( 256 -15 0 ) ( 256 -16 1 ) kpc/wall -200000 1200000 0 1 1 0 0 0
+( 256 -16 0 ) ( 256 -15 0 ) ( 256 -16 1 ) kpc/far -200003 1200007 0 1 1 0 0 0
 ( 256 -16 0 ) ( 256 -16 1 ) ( 257 -16 0 ) kpc/wall 0 0 0 1 1 0 0 0
 ( 256 -16 0 ) ( 257 -16 0 ) ( 256 -15 0 ) kpc/wall 0 0 0 1 1 0 0 0
 ( 272 272 256 ) ( 272 273 256 ) ( 273 272 256 ) kpc/wall 0 0 0 1 1 0 0 0
