@@ -119,15 +119,14 @@ static constexpr contents_int_t alpha_window = EWT_CFLAG_Q2_UNUSED_7 | EWT_VISCO
 // The contents of a brush of contents c with the surface flags flags (one face's, or those of all its faces), as
 // observed from the original tools' output: TRANS33 or TRANS66 make a solid brush WINDOW | TRANSLUCENT | DETAIL, and
 // otherwise SURF_ALPHA makes it ALPHA | WINDOW | TRANSLUCENT; with another content type TRANS33 and TRANS66 add
-// TRANSLUCENT | DETAIL and SURF_ALPHA adds TRANSLUCENT. A brush SURF_ALPHA has made a window still counts as solid,
-// so TRANS33 or TRANS66 on another face wins.
+// TRANSLUCENT | DETAIL and SURF_ALPHA adds TRANSLUCENT. The mapper's own ALPHA stays.
 static contents_int_t see_through(contents_int_t c, int32_t flags)
 {
-    const bool solid = (c & EWT_VISCONTENTS_SOLID) || (c & alpha_window) == alpha_window;
+    const bool solid = c & EWT_VISCONTENTS_SOLID;
     if (flags & (Q2_SURF_TRANS33 | Q2_SURF_TRANS66)) {
         c |= EWT_CFLAG_TRANSLUCENT | EWT_CFLAG_DETAIL;
         if (solid) {
-            c = (c & ~(EWT_VISCONTENTS_SOLID | EWT_CFLAG_Q2_UNUSED_7)) | EWT_VISCONTENTS_WINDOW;
+            c = (c & ~EWT_VISCONTENTS_SOLID) | EWT_VISCONTENTS_WINDOW;
         }
     } else if (flags & KP_SURF_ALPHA) {
         c |= EWT_CFLAG_TRANSLUCENT;
@@ -151,7 +150,8 @@ contentflags_t gamedef_kingpin_t::face_get_contents(
     if (!contents.get_content_type()) {
         c |= EWT_VISCONTENTS_SOLID;
     }
-    c = see_through(c, flags.native_q2);
+    // SURF_ALPHA is decided for the whole brush (brush_contents), where TRANS33 or TRANS66 on another face wins over it
+    c = see_through(c, flags.native_q2 & (Q2_SURF_TRANS33 | Q2_SURF_TRANS66));
     // the clip contents are detail, as in Quake II; MIST, AUX and TRANSLUCENT alone are not (observed from the
     // original tools' output)
     if (c & (EWT_INVISCONTENTS_PLAYERCLIP | EWT_INVISCONTENTS_MONSTERCLIP)) {

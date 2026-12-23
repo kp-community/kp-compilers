@@ -153,6 +153,40 @@ TEST_F(kingpinQbsp, trans33And66)
     expect_slot(data, 1, 0x18000002, 0x18000002);
 }
 
+// the contents of the brush and of the leaf at the centre of a brush of contents and flags on all its faces in the room
+static std::pair<uint32_t, uint32_t> one_brush(const std::string &name, uint32_t contents, uint32_t flags)
+{
+    const fs::path map = KingpinTestDir() / (name + ".map");
+    KingpinWriteText(
+        map, KingpinRoomMap(KingpinBox({240, 240, 0}, {272, 272, 128},
+                 fmt::format("kpc/wall 0 0 0 1 1 {} {} 0", contents, flags))));
+    const mbsp_t data = KingpinCompile(map).data;
+    const qvec3d centre{256, 256, 64};
+    return {uint32_t(KingpinBrushContents(data, centre).value_or(-1)), uint32_t(KingpinLeaf(data, centre)->contents)};
+}
+
+TEST_F(kingpinQbsp, mapperAlphaKeptWithTrans)
+{
+    for (const uint32_t contents : {0x80, 0x82}) {
+        for (const uint32_t flags : {0x10, 0x20}) {
+            const auto [brush, leaf] = one_brush(fmt::format("alpha_{:x}_{:x}", contents, flags), contents, flags);
+            EXPECT_EQ(brush, 0x18000082) << fmt::format("contents {:#x}, flags {:#x}", contents, flags);
+            EXPECT_EQ(leaf, 0x18000082) << fmt::format("contents {:#x}, flags {:#x}", contents, flags);
+        }
+    }
+}
+
+TEST_F(kingpinQbsp, mapperAlphaKeptWithOtherBits)
+{
+    const std::array<std::pair<uint32_t, uint32_t>, 3> cases{
+        {{0x18000082, 0x1001010}, {0x18000086, 0x800020}, {0x180000c2, 0x1010}}};
+    for (const auto &[contents, flags] : cases) {
+        const auto [brush, leaf] = one_brush(fmt::format("alpha_{:x}_{:x}", contents, flags), contents, flags);
+        EXPECT_EQ(brush, contents) << fmt::format("contents {:#x}, flags {:#x}", contents, flags);
+        EXPECT_EQ(leaf, contents) << fmt::format("contents {:#x}, flags {:#x}", contents, flags);
+    }
+}
+
 TEST_F(kingpinQbsp, twoVisibleContents)
 {
     const auto [bsp, data] = KingpinCompile("kp_mixed_contents.map");
