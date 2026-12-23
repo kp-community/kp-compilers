@@ -23,6 +23,9 @@
 #include <common/cmdlib.hh>
 #include <common/log.hh>
 
+#include <array>
+#include <cstdint>
+#include <fstream>
 #include <iterator>
 
 // Quake II's game definition, reached when called (it lives in another file, so not while this one initialises)
@@ -310,15 +313,122 @@ std::span<const ibsp_limit_t> ibsp_limits()
     return limits;
 }
 
-void check_ibsp_limits(const fs::path &bsp) { }
+// the header of an IBSP file: ident, version, then the offset and length of each lump
+static constexpr size_t ibsp_header_size = 8 + 8 * Q2_HEADER_LUMPS;
+
+struct ibsp_lump_t
+{
+    uint32_t offset, length;
+};
+
+// an IBSP 38 file, its header and every lump checked against its size
+struct ibsp_file_t
+{
+    std::vector<uint8_t> data;
+    std::array<ibsp_lump_t, Q2_HEADER_LUMPS> lumps;
+};
+
+static uint32_t read_u32(const std::vector<uint8_t> &data, size_t at)
+{
+    return data[at] | data[at + 1] << 8 | data[at + 2] << 16 | uint32_t(data[at + 3]) << 24;
+}
+
+static void write_u32(std::vector<uint8_t> &data, size_t at, uint32_t value)
+{
+    for (int i = 0; i < 4; i++) {
+        data[at + i] = uint8_t(value >> (8 * i));
+    }
+}
+
+// the name of IBSP lump i, e.g. "lump 5 (texinfos)"
+static std::string lump_name(size_t i)
+{
+    return fmt::format("lump {} ({})", i, bspver_kp.lumps.begin()[i].name);
+}
+
+static ibsp_file_t read_ibsp(const fs::path &bsp)
+{
+    std::ifstream f(bsp, std::ios_base::in | std::ios_base::binary);
+    if (!f) {
+        FError("cannot read {}", bsp);
+    }
+    ibsp_file_t file{{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()}, {}};
+    if (file.data.size() < ibsp_header_size) {
+        FError("{} is {} bytes, shorter than an IBSP header ({} bytes)", bsp, file.data.size(), ibsp_header_size);
+    }
+    if (read_u32(file.data, 0) != uint32_t(Q2_BSPIDENT) || read_u32(file.data, 4) != uint32_t(Q2_BSPVERSION)) {
+        FError("{} is not an IBSP version 38 file", bsp);
+    }
+    for (size_t i = 0; i < file.lumps.size(); i++) {
+        ibsp_lump_t &lump = file.lumps[i];
+        lump = {read_u32(file.data, 8 + 8 * i), read_u32(file.data, 12 + 8 * i)};
+        if (uint64_t(lump.offset) + lump.length > UINT32_MAX) {
+            FError("{}: {} wraps: offset {} plus length {} does not fit in 32 bits", bsp, lump_name(i), lump.offset,
+                lump.length);
+        }
+        if (lump.offset + lump.length > file.data.size()) {
+            FError("{}: {} lies outside the file: offset {}, length {}, file size {}", bsp, lump_name(i), lump.offset,
+                lump.length, file.data.size());
+        }
+    }
+    return file;
+}
+
+void check_ibsp_limits(const fs::path &bsp)
+{
+    const ibsp_file_t file = read_ibsp(bsp);
+    for (const ibsp_limit_t &limit : ibsp_limits()) {
+        const lumpspec_t &spec = bspver_kp.lumps.begin()[limit.lump];
+        const size_t count = file.lumps[limit.lump].length / spec.size;
+        if (count > limit.limit) {
+            logging::print("WARNING: {}: {} {}{}, more than the {} the engine loads: Kingpin will not load this map\n",
+                limit.name, count, spec.size == 1 ? "bytes of " : "", spec.name, limit.limit);
+        }
+    }
+}
 
 std::vector<img::extension_info_t> texture_extensions()
 {
-    return {std::begin(img::extension_list), std::end(img::extension_list)};
+    std::vector<img::extension_info_t> extensions;
+    for (const std::string_view suffix : {".tga", ".png", ".jpg"}) {
+        for (const img::extension_info_t &extension : img::extension_list) {
+            if (extension.suffix == suffix) {
+                extensions.push_back(extension);
+            }
+        }
+    }
+    return extensions;
 }
 
 void replace_entity_lump(const fs::path &bsp, const std::string &entities)
 {
-    FError("cannot replace the entity lump of {}", bsp);
+    const ibsp_file_t file = read_ibsp(bsp);
+
+    // the lumps in order, each 4-byte aligned, as upstream writes them; the entity text with its terminator
+    std::vector<uint8_t> out(ibsp_header_size);
+    write_u32(out, 0, Q2_BSPIDENT);
+    write_u32(out, 4, Q2_BSPVERSION);
+    for (size_t i = 0; i < file.lumps.size(); i++) {
+        const size_t offset = out.size();
+        if (i == Q2_LUMP_ENTITIES) {
+            out.insert(out.end(), entities.begin(), entities.end());
+            out.push_back(0);
+        } else {
+            const auto first = file.data.begin() + file.lumps[i].offset;
+            out.insert(out.end(), first, first + file.lumps[i].length);
+        }
+        if (out.size() > size_t(INT32_MAX)) {
+            FError("{} would be larger than an IBSP file can be", bsp);
+        }
+        write_u32(out, 8 + 8 * i, uint32_t(offset));
+        write_u32(out, 12 + 8 * i, uint32_t(out.size() - offset));
+        out.resize((out.size() + 3) & ~size_t(3), 0);
+    }
+
+    std::ofstream f(bsp, std::ios_base::out | std::ios_base::binary | std::ios_base::trunc);
+    f.write(reinterpret_cast<const char *>(out.data()), out.size());
+    if (!f) {
+        FError("cannot write {}", bsp);
+    }
 }
 } // namespace kingpin
