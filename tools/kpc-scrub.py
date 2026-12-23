@@ -3,9 +3,10 @@
 Usage: python3 tools/kpc-scrub.py [--self-test]
 
 Reads KPC_UPSTREAM_COMMIT from cmake/kpc_pins.cmake, then checks every line added in "git diff
-KPC_UPSTREAM_COMMIT..HEAD" and the message of every commit in "git rev-list HEAD ^KPC_UPSTREAM_COMMIT --no-merges".
-Prints one line per finding and exits 1 if there is any. --self-test checks each pattern against its built-in examples
-without running git.
+KPC_UPSTREAM_COMMIT..HEAD" and the message of every commit in "git rev-list HEAD ^KPC_UPSTREAM_COMMIT", merges
+included. Prints one line per finding and exits 1 if there is any; exits 2 if the pin is not an ancestor of HEAD. A
+merge of upstream moves the pin to the merged commit in the merge commit itself. --self-test checks each pattern
+against its built-in examples, and the diff reader against its own, without running git.
 """
 import re
 import subprocess
@@ -43,6 +44,10 @@ RULES = [
          "disassem~bly of", "assembly of"),
     Rule(r"\bghi[d]ra\b", "method word: say what the code does", False, True,
          "ghi~dra project", "ghidras"),
+    Rule(r"\bdisa[s]m\b", "method word: say what the code does", False, True,
+         "disa~sm listing", "disarm"),
+    Rule(r"\b(?:FUN|sub|DAT|LAB|PTR|unk)_[0-9a-f]{6,8}\b", "address-named symbol", False, False,
+         "FUN_~0040a1b2", "sub_total"),
     Rule(r"\bbl[a]ck[\s_-]?box", "method word: say what the code does", False, True,
          "bla~ck-box run", "a black, boxy look"),
     Rule(r"\bkp[\s_-]?t[o]ols", "excluded source", False, True,
@@ -84,18 +89,26 @@ def findings(text, path=None):
 
 
 def added_lines(diff):
-    """Yield (path, line number, text) for every line a "git diff -U0" output adds."""
-    path, number = None, 0
+    """Yield (path, line number, text) for every line a "git diff -U0" output adds. A file header is read only between
+    hunks, whose lengths come from their @@ lines, so an added line that starts with "++ " is not taken for one."""
+    path, number, removed, added = None, 0, 0, 0
     for line in diff.splitlines():
+        if removed or added:
+            if line.startswith("+"):
+                if path:
+                    yield path, number, line[1:]
+                number += 1
+                added -= 1
+            elif line.startswith("-"):
+                removed -= 1
+            continue    # "\ No newline at end of file"
         if line.startswith("+++ "):
             name = line[4:].strip('"')
             path = name[2:] if name.startswith("b/") else None
         elif line.startswith("@@"):
-            m = re.match(r"@@ -\S+ \+(\d+)", line)
-            number = int(m.group(1)) if m else 0
-        elif line.startswith("+") and path:
-            yield path, number, line[1:]
-            number += 1
+            m = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if m:
+                removed, number, added = int(m.group(1) or 1), int(m.group(2)), int(m.group(3) or 1)
 
 
 def fail(message):
@@ -118,6 +131,8 @@ def scan():
     if not m:
         fail(f"{PINS} lacks KPC_UPSTREAM_COMMIT (40 lower-case hex digits)")
     pin = m.group(1)
+    if subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", pin, "HEAD"]).returncode:
+        fail("KPC_UPSTREAM_COMMIT is not an ancestor of HEAD")
 
     found = []
     diff = git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/",
@@ -125,8 +140,8 @@ def scan():
     for path, number, text in added_lines(diff):
         for matched, rule in findings(text, path):
             found.append(f"{path}:{number}: matched '{matched}' ({rule.reason})")
-    # the commits of "git rev-list HEAD ^pin --no-merges", each record "<sha>\n<message>", records split by NUL
-    for record in git("log", "--no-merges", "-z", "--format=%H%n%B", "HEAD", f"^{pin}").split("\0"):
+    # the commits of "git rev-list HEAD ^pin", merges included, each record "<sha>\n<message>", records split by NUL
+    for record in git("log", "-z", "--format=%H%n%B", "HEAD", f"^{pin}").split("\0"):
         sha, _, message = record.partition("\n")
         for line in message.splitlines():
             for matched, rule in findings(line):
@@ -152,8 +167,11 @@ def self_test():
 
     diff = ("diff --git a/qbsp/map.cc b/qbsp/map.cc\n--- a/qbsp/map.cc\n+++ b/qbsp/map.cc\n@@ -10,0 +11,2 @@ void f()\n"
             "+int a;\n+int b;\n@@ -20 +22 @@\n-old\n+int c;\n"
+            "diff --git a/x.md b/x.md\n--- a/x.md\n+++ b/x.md\n@@ -1,2 +1,3 @@\n--- old rule\n-old\n"
+            "+ok\n+++ list item\n+after\n\\ No newline at end of file\n"
             "diff --git a/gone.txt b/gone.txt\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n")
-    expected = [("qbsp/map.cc", 11, "int a;"), ("qbsp/map.cc", 12, "int b;"), ("qbsp/map.cc", 22, "int c;")]
+    expected = [("qbsp/map.cc", 11, "int a;"), ("qbsp/map.cc", 12, "int b;"), ("qbsp/map.cc", 22, "int c;"),
+                ("x.md", 1, "ok"), ("x.md", 2, "++ list item"), ("x.md", 3, "after")]
     if list(added_lines(diff)) != expected:
         failures.append(f"added_lines: {list(added_lines(diff))} instead of {expected}")
 
