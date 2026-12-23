@@ -1,6 +1,7 @@
 #include <vector>
 #include <common/fs.hh>
 #include <common/imglib.hh>
+#include <common/gamedef_kingpin.hh>
 #include <common/entdata.h>
 #include <common/json.hh>
 #include <common/log.hh>
@@ -338,6 +339,8 @@ std::tuple<std::optional<img::texture>, fs::resolve_result, fs::data> load_textu
     } else {
         exts = std::vector<extension_info_t>(std::begin(img::extension_list), std::end(img::extension_list));
     }
+    if (game == &gamedef_kingpin)
+        exts = kingpin::texture_extensions(); // Kingpin's order
 
     for (auto &ext : exts) {
         fs::path p;
