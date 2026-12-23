@@ -1,0 +1,63 @@
+# Contributing to kpc
+
+kpc is Community Kingpin's map compilers for Kingpin: Life of Crime (`kpc-bsp`, `kpc-vis`, `kpc-light`), a fork of
+ericw-tools (https://github.com/ericwa/ericw-tools). These rules are for the Kingpin code; upstream's code keeps
+upstream's conventions.
+
+## What the Kingpin code is based on
+
+Only these:
+
+- id Software's GPL source releases and ericw-tools' GPL source;
+- ArghRad's public documentation (`arghrad.txt`);
+- the output of the original Kingpin compilers (`kpbsp`, `kpvis`, `kprad`) run on maps this project wrote;
+- the Community Kingpin engine's GPL source.
+
+A comment about where a Kingpin rule comes from says at most that it was observed from the original tools' output.
+
+## What must never be read, copied or committed
+
+- kptools-220 and blarghrad;
+- the Kingpin SDK;
+- decompiled or disassembled code of any program, and the inside of a Kingpin executable;
+- the game's shipped `kingpin.def`, retail maps and textures, and files written by the original compilers.
+
+Test maps and test textures are the project's own, each written for the rule it tests.
+
+## Changes
+
+- Kingpin code goes in its own files (`kingpin` or `kpc` in the name). An upstream file changes only where nothing else
+  can work, in as few lines as possible, so that upstream merges stay easy. Upstream is merged in at chosen tags, never
+  rebased over.
+- A generic fix (one any game would want) is its own commit and does not mention Kingpin.
+- Tests for Kingpin's rules go in `tests/kingpin/`, their maps in `testmaps/kingpin/`. Upstream's tests stay green.
+- Upstream's C++20 style and `.clang-format`. No new warnings on MSVC, gcc or clang.
+- Untrusted input (maps, textures, `.bsp` files from anyone) is bounded before use; a bad value is refused with a message
+  naming it.
+- Commit messages are `area: what the change does`, like upstream's, with no trailers (no co-author, sign-off or session
+  lines).
+- CI runs `tools/kpc-scrub.py` over the lines and commit messages added since the upstream commit in
+  `cmake/kpc_pins.cmake`. It refuses trailers; words about decompiling, disassembling or binary analysis; the excluded
+  sources above by name (this file is exempt from those two); private folder names and absolute paths into personal
+  folders; and, in commit messages, process labels and words about matching or sourcing. The script holds the exact
+  patterns. Comments and messages say what the code does.
+
+## Default arguments of the kpc programs
+
+The kpc programs put default arguments before the mapper's: `-q2bsp -basedir main -includeskip` for `kpc-bsp`,
+`-basedir main` for `kpc-vis` and `kpc-light`. A later argument overrides them (for example `-basedir` or
+`-includeskip 0`). The settings summary each program prints lists them as given.
+
+## Building and testing
+
+CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, MSVC), `linux-gcc`, `linux-clang`,
+`linux-asan` (Linux x86-64). Embree and oneTBB are pinned by version, URL and SHA-256 in `cmake/kpc_pins.cmake`.
+
+- `tools/kpc-build.sh PRESET [GTEST_FILTER]` on Linux, or `tools/kpc-build.ps1 PRESET [GTEST_FILTER]` on Windows in an
+  MSVC x64 developer environment: fetches the pinned dependencies, configures, builds, then runs
+  `build/PRESET/tests/tests` (with the filter when one is given; the filter `none` builds only).
+- Without those scripts: run `tools/kpc-fetch-deps.sh` or `tools/kpc-fetch-deps.ps1`, set `KPC_DEPS` to the folder it
+  filled (default `~/.cache/kpc-deps` on Linux, `%LOCALAPPDATA%\kpc-deps` on Windows), then `cmake --preset PRESET` and
+  `cmake --build --preset PRESET`. The presets read `KPC_DEPS`; without it, configuring fails.
+- The programs are written to the top of the build tree (`build/PRESET/kpc-bsp`, `kpc-vis`, `kpc-light`). Upstream's
+  programs are built only when named as a target; lightpreview is not built.
