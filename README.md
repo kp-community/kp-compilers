@@ -3,8 +3,8 @@
 `kpc-bsp`, `kpc-vis` and `kpc-light` compile maps for Kingpin: Life of Crime into Kingpin's IBSP (Quake II BSP version
 38). They are based on ericw-tools (https://github.com/ericwa/ericw-tools), whose README follows.
 
-Source: GPL v2 or later (`COPYING`). The released programs `kpc-bsp`, `kpc-vis` and `kpc-light` are GPL v3 or later
-(`gpl_v3.txt`): each links oneTBB (Apache 2.0), and `kpc-light` also Embree (Apache 2.0). 64-bit only.
+Source: GPL v2 or later (`COPYING`). The released programs are GPL v3 or later (`gpl_v3.txt`): each links oneTBB,
+and `kpc-light` also Embree (both Apache 2.0). 64-bit only. Release source and system needs: `THIRD-PARTY-NOTICES.md`.
 
 Building: `tools/kpc-build.sh PRESET` (Linux) or `tools/kpc-build.ps1 PRESET` (Windows, MSVC x64 environment), with the
 presets in `CMakePresets.json`; or set `KPC_DEPS` and run `cmake --preset PRESET`. Embree 4.4.0 and oneTBB 2021.11.0 are

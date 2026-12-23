@@ -96,4 +96,9 @@ flat folder:
   text.
 
 The rules are the install component `kpc` in `cmake/kingpin.cmake`; upstream's install rules and CPack configuration
-are not used.
+are not used. They take the libraries and licence texts from the pinned Embree and oneTBB archives in `KPC_DEPS`;
+with other copies of those libraries, configuring succeeds but `kpc-archive` stops at the first missing file.
+
+A release is published from a tagged commit that is in the public repository, so the commit in the archive's name can
+be fetched. A published release is the CI artifact of the tagged commit; local archives are for checking only (the
+programs carry the source paths of the build that made them).
