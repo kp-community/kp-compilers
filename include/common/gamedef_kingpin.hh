@@ -54,6 +54,7 @@ struct gamedef_kingpin_t : public gamedef_t
     int32_t contents_to_native(contentflags_t contents) const override;
     contentflags_t face_get_contents(
         const std::string &texname, const surfflags_t &flags, contentflags_t contents, bool transwater) const override;
+    contentflags_t contents_remap_for_export(contentflags_t contents, remap_type_t type) const override;
 
     // Quake II's
     bool surf_is_lightmapped(
@@ -62,7 +63,6 @@ struct gamedef_kingpin_t : public gamedef_t
     bool surf_is_subdivided(const surfflags_t &flags) const override;
     bool surfflags_are_valid(const surfflags_t &flags) const override;
     bool surfflags_may_phong(const surfflags_t &a, const surfflags_t &b) const override;
-    contentflags_t contents_remap_for_export(contentflags_t contents, remap_type_t type) const override;
     std::span<const aabb3d> get_hull_sizes() const override;
     void init_filesystem(const fs::path &source, const settings::common_settings &settings) const override;
     const std::vector<qvec3b> &get_default_palette() const override;

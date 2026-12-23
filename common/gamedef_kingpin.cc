@@ -21,12 +21,11 @@
 
 #include <common/bspfile_q2.hh>
 #include <common/cmdlib.hh>
+#include <common/fs.hh>
 #include <common/log.hh>
 
-#include <array>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
 
 // Quake II's game definition, reached when called (it lives in another file, so not while this one initialises)
 static const gamedef_t &quake2()
@@ -48,7 +47,8 @@ gamedef_kingpin_t::gamedef_kingpin_t()
 }
 
 // The names of the surface and contents bits: the engine's (game/q_shared.h), the compiler's HINT and SKIP for surface
-// 0x100 and 0x200, and the decimal value of a bit the engine does not name
+// 0x100 and 0x200, and the decimal value of a bit the engine does not name. The engine's SURF_BURNT is surface 0x100:
+// the compiler treats that bit as hint, so no face that carries it is written.
 static constexpr const char *surface_names[] = {"LIGHT", "SLICK", "SKY", "WARP", "TRANS33", "TRANS66", "FLOWING",
     "NODRAW", "HINT", "SKIP", "SPECULAR", "DIFFUSE", "ALPHA", "8192", "REFLECT_WEAK", "REFLECT_STRONG", "65536",
     "131072", "262144", "WATER", "CONCRETE", "FABRIC", "GRAVEL", "METAL", "METAL_L", "SNOW", "TILE", "WOOD",
@@ -316,29 +316,12 @@ std::span<const ibsp_limit_t> ibsp_limits()
 // the header of an IBSP file: ident, version, then the offset and length of each lump
 static constexpr size_t ibsp_header_size = 8 + 8 * Q2_HEADER_LUMPS;
 
-struct ibsp_lump_t
-{
-    uint32_t offset, length;
-};
-
 // an IBSP 38 file, its header and every lump checked against its size
 struct ibsp_file_t
 {
     std::vector<uint8_t> data;
-    std::array<ibsp_lump_t, Q2_HEADER_LUMPS> lumps;
+    q2_dheader_t header;
 };
-
-static uint32_t read_u32(const std::vector<uint8_t> &data, size_t at)
-{
-    return data[at] | data[at + 1] << 8 | data[at + 2] << 16 | uint32_t(data[at + 3]) << 24;
-}
-
-static void write_u32(std::vector<uint8_t> &data, size_t at, uint32_t value)
-{
-    for (int i = 0; i < 4; i++) {
-        data[at + i] = uint8_t(value >> (8 * i));
-    }
-}
 
 // the name of IBSP lump i, e.g. "lump 5 (texinfos)"
 static std::string lump_name(size_t i)
@@ -348,27 +331,28 @@ static std::string lump_name(size_t i)
 
 static ibsp_file_t read_ibsp(const fs::path &bsp)
 {
-    std::ifstream f(bsp, std::ios_base::in | std::ios_base::binary);
-    if (!f) {
+    fs::data data = fs::load(bsp);
+    if (!data) {
         FError("cannot read {}", bsp);
     }
-    ibsp_file_t file{{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()}, {}};
+    ibsp_file_t file{std::move(*data), {}};
     if (file.data.size() < ibsp_header_size) {
         FError("{} is {} bytes, shorter than an IBSP header ({} bytes)", bsp, file.data.size(), ibsp_header_size);
     }
-    if (read_u32(file.data, 0) != uint32_t(Q2_BSPIDENT) || read_u32(file.data, 4) != uint32_t(Q2_BSPVERSION)) {
+    imemstream stream(file.data.data(), file.data.size());
+    stream >> endianness<std::endian::little>;
+    stream >= file.header;
+    if (file.header.ident != Q2_BSPIDENT || file.header.version != Q2_BSPVERSION) {
         FError("{} is not an IBSP version 38 file", bsp);
     }
-    for (size_t i = 0; i < file.lumps.size(); i++) {
-        ibsp_lump_t &lump = file.lumps[i];
-        lump = {read_u32(file.data, 8 + 8 * i), read_u32(file.data, 12 + 8 * i)};
-        if (uint64_t(lump.offset) + lump.length > UINT32_MAX) {
-            FError("{}: {} wraps: offset {} plus length {} does not fit in 32 bits", bsp, lump_name(i), lump.offset,
-                lump.length);
+    for (size_t i = 0; i < file.header.lumps.size(); i++) {
+        const uint32_t offset = file.header.lumps[i].fileofs, length = file.header.lumps[i].filelen;
+        if (uint64_t(offset) + length > UINT32_MAX) {
+            FError("{}: {} wraps: offset {} plus length {} does not fit in 32 bits", bsp, lump_name(i), offset, length);
         }
-        if (lump.offset + lump.length > file.data.size()) {
-            FError("{}: {} lies outside the file: offset {}, length {}, file size {}", bsp, lump_name(i), lump.offset,
-                lump.length, file.data.size());
+        if (offset + length > file.data.size()) {
+            FError("{}: {} lies outside the file: offset {}, length {}, file size {}", bsp, lump_name(i), offset,
+                length, file.data.size());
         }
     }
     return file;
@@ -379,7 +363,7 @@ void check_ibsp_limits(const fs::path &bsp)
     const ibsp_file_t file = read_ibsp(bsp);
     for (const ibsp_limit_t &limit : ibsp_limits()) {
         const lumpspec_t &spec = bspver_kp.lumps.begin()[limit.lump];
-        const size_t count = file.lumps[limit.lump].length / spec.size;
+        const size_t count = uint32_t(file.header.lumps[limit.lump].filelen) / spec.size;
         if (count > limit.limit) {
             logging::print("WARNING: {}: {} {}{}, more than the {} the engine loads: Kingpin will not load this map\n",
                 limit.name, count, spec.size == 1 ? "bytes of " : "", spec.name, limit.limit);
@@ -404,29 +388,32 @@ void replace_entity_lump(const fs::path &bsp, const std::string &entities)
 {
     const ibsp_file_t file = read_ibsp(bsp);
 
-    // the lumps in order, each 4-byte aligned, as upstream writes them; the entity text with its terminator
-    std::vector<uint8_t> out(ibsp_header_size);
-    write_u32(out, 0, Q2_BSPIDENT);
-    write_u32(out, 4, Q2_BSPVERSION);
-    for (size_t i = 0; i < file.lumps.size(); i++) {
-        const size_t offset = out.size();
+    // the lumps in order, each 4-byte aligned, as upstream writes them; the entity text with its terminator. Anything
+    // after the lumps (upstream's BSPX lumps) is not kept: the engine reads none, and their offsets would no longer
+    // hold.
+    q2_dheader_t header{Q2_BSPIDENT, Q2_BSPVERSION, {}};
+    std::vector<uint8_t> lumps;
+    for (size_t i = 0; i < header.lumps.size(); i++) {
+        const size_t offset = ibsp_header_size + lumps.size();
         if (i == Q2_LUMP_ENTITIES) {
-            out.insert(out.end(), entities.begin(), entities.end());
-            out.push_back(0);
+            lumps.insert(lumps.end(), entities.begin(), entities.end());
+            lumps.push_back(0);
         } else {
-            const auto first = file.data.begin() + file.lumps[i].offset;
-            out.insert(out.end(), first, first + file.lumps[i].length);
+            const auto first = file.data.begin() + uint32_t(file.header.lumps[i].fileofs);
+            lumps.insert(lumps.end(), first, first + uint32_t(file.header.lumps[i].filelen));
         }
-        if (out.size() > size_t(INT32_MAX)) {
+        const size_t end = ibsp_header_size + lumps.size();
+        if (end > size_t(INT32_MAX)) {
             FError("{} would be larger than an IBSP file can be", bsp);
         }
-        write_u32(out, 8 + 8 * i, uint32_t(offset));
-        write_u32(out, 12 + 8 * i, uint32_t(out.size() - offset));
-        out.resize((out.size() + 3) & ~size_t(3), 0);
+        header.lumps[i] = {int32_t(offset), int32_t(end - offset)};
+        lumps.resize((lumps.size() + 3) & ~size_t(3), 0);
     }
 
     std::ofstream f(bsp, std::ios_base::out | std::ios_base::binary | std::ios_base::trunc);
-    f.write(reinterpret_cast<const char *>(out.data()), out.size());
+    f << endianness<std::endian::little>;
+    f <= header;
+    f.write(reinterpret_cast<const char *>(lumps.data()), lumps.size());
     if (!f) {
         FError("cannot write {}", bsp);
     }
