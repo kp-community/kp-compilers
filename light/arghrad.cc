@@ -152,6 +152,18 @@ std::string option_argument(const option_t &option, const std::string &text)
     return option.scale == 1.f ? text : fmt::format("{}", number * option.scale);
 }
 
+// a face that lets the sun through: SKY and LIGHT with a value
+bool lit_sky_face(const mbsp_t *bsp)
+{
+    for (const mface_t &face : bsp->dfaces) {
+        const mtexinfo_t *texinfo = Face_Texinfo(bsp, &face);
+        if (texinfo && (texinfo->flags.native_q2 & Q2_SURF_SKY) && (texinfo->flags.native_q2 & Q2_SURF_LIGHT) &&
+            texinfo->value != 0) {
+            return true;
+        }
+    }
+    return false;
+}
 } // namespace
 
 int kpc_light_main(const std::vector<std::string> &args)
@@ -221,15 +233,21 @@ void light_defaults(const mbsp_t *bsp)
             }
         }
     }
+
+    const bool sun = light_options.sunlight.value() != 0 || light_options.sun2.value() != 0 ||
+                     light_options.sunlight2.value() != 0 || light_options.sunlight3.value() != 0;
+    if (sun && !lit_sky_face(bsp)) {
+        logging::print("WARNING: the sun keys light nothing: no sky face has LIGHT and a value\n");
+    }
 }
 
 int32_t alphatest_flag(const mbsp_t *bsp)
 {
-    return Q2_SURF_ALPHATEST;
+    return bsp->loadversion->game == &gamedef_kingpin ? KP_SURF_ALPHA : Q2_SURF_ALPHATEST;
 }
 
 bool sky_needs_light(const mbsp_t *bsp)
 {
-    return light_options.arghradcompat.value();
+    return bsp->loadversion->game == &gamedef_kingpin || light_options.arghradcompat.value();
 }
 } // namespace kingpin
