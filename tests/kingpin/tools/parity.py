@@ -22,6 +22,7 @@ import bspread  # noqa: E402
 SURF_HINT_SKIP = 0x300
 CONTENTS_CLIP = 0x10000 | 0x20000       # CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP
 CLIP_LEAF = CONTENTS_CLIP | 0x8000000   # and CONTENTS_DETAIL: what a clip brush gives a leaf
+TRANS_A, TRANS_B = 0x10000002, 0x18000002   # a brush with TRANS33 or TRANS66 on some faces, in A and in B
 NEAR = 1.0                              # units from a brush's surface where point contents may differ
 PVS_POINTS = 256                        # empty points whose pairs are compared for visibility
 SHOWN = 10                              # differences printed for each comparison
@@ -37,6 +38,10 @@ KNOWN = {
                    "point have equal contents in A and B, is left out of the point comparison (and counts as empty "
                    "for visibility when B's leaf there is empty); leaf values with a clip bit are left out of the leaf "
                    "comparison.",
+    "trans face order": "A's contents for a brush with TRANS33 or TRANS66 on some of its faces depend on the face "
+                        "order (0x18000002 or 0x10000002); B gives 0x18000002 in any order. A's 0x10000002 where B has "
+                        "0x18000002 is left out: as many brushes as both counts allow, the leaf value when B has "
+                        "0x18000002, and the points where A reads 0x10000002 and B 0x18000002.",
 }
 
 
@@ -126,6 +131,9 @@ def compare(a, b, points):
     a_brushes = Counter(brush.contents for brush in a.brushes)
     hint_skip_brushes = a_brushes.pop(0, 0)
     b_brushes = Counter(brush.contents for brush in b.brushes)
+    trans_brushes = max(min(a_brushes[TRANS_A] - b_brushes[TRANS_A], b_brushes[TRANS_B] - a_brushes[TRANS_B]), 0)
+    a_brushes[TRANS_A] -= trans_brushes
+    a_brushes[TRANS_B] += trans_brushes
     report.check("brush contents (multiset)", multiset_problems(a_brushes, b_brushes, lambda c: f"0x{c:x}"))
 
     # leaves: the values with a clip bit apart
@@ -134,6 +142,9 @@ def compare(a, b, points):
     clip_leaves = {c for c in a_leaves | b_leaves if c & CONTENTS_CLIP}
     a_leaves -= clip_leaves
     b_leaves -= clip_leaves
+    trans_leaf = TRANS_A in a_leaves - b_leaves and TRANS_B in b_leaves
+    if trans_leaf:
+        a_leaves.remove(TRANS_A)
     report.check("leaf contents (set)", [f"only in {name}: {hex_set(values)}" for name, values in
                                          (("A", a_leaves - b_leaves), ("B", b_leaves - a_leaves)) if values])
 
@@ -168,7 +179,7 @@ def compare(a, b, points):
     # the contents at the grid points: of the leaf holding each, and of the brushes holding it
     a_brush_planes, b_brush_planes = brush_planes(a), brush_planes(b)
     near = a_brush_planes + b_brush_planes
-    differ, brushes_differ, near_points, tolerated, clip_points, empty = [], [], 0, 0, 0, []
+    differ, brushes_differ, near_points, tolerated, clip_points, trans_points, empty = [], [], 0, 0, 0, 0, []
     for p in points:
         if near_brush_surface(p, near):
             near_points += 1
@@ -177,6 +188,9 @@ def compare(a, b, points):
             continue
         ca, cb = a.point_contents(*p), b.point_contents(*p)
         ba, bb = brush_contents_at(p, a_brush_planes), brush_contents_at(p, b_brush_planes)
+        if (ca, cb) == (TRANS_A, TRANS_B) and (ba, bb) == (TRANS_A, TRANS_B):
+            trans_points += 1
+            continue
         if ba != bb:
             brushes_differ.append(f"{p}: A 0x{ba:x}, B 0x{bb:x}")
         if ca != cb:
@@ -190,6 +204,8 @@ def compare(a, b, points):
             empty.append(p)
     report.known("clip leaves", f"{len(clip_leaves)} leaf values with a clip bit and {clip_points} points whose leaf "
                  "contents differ only in the clip bits, left out")
+    report.known("trans face order", f"A's 0x{TRANS_A:x} where B has 0x{TRANS_B:x}: brushes {trans_brushes}, "
+                 f"points {trans_points}, leaf value {'yes' if trans_leaf else 'no'}; left out")
     report.check(f"point contents at {len(points)} points ({tolerated} within {NEAR:g} unit of a brush differ, "
                  "allowed)", differ)
     report.check(f"brush contents at the {len(points) - near_points} points away from a brush's surface",
