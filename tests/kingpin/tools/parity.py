@@ -37,6 +37,10 @@ def texinfo_key(t):
     return t.flags, t.value, t.name
 
 
+def show_texinfo(k):
+    return f"flags 0x{k[0]:x} value {k[1]} {k[2]!r}"
+
+
 def hex_set(values):
     return "{" + ", ".join(f"0x{v:x}" for v in sorted(values)) + "}"
 
@@ -71,7 +75,7 @@ def multiset_problems(a, b, show):
 
 def brush_planes(bsp):
     """each brush's planes as (normal, dist) facing out of it"""
-    return [[(bsp.planes[s.planenum].normal, bsp.planes[s.planenum].dist) for s in bsp.brush_sides(brush)]
+    return [[bsp.record("planes", s.planenum, "plane of brush side")[:2] for s in bsp.brush_sides(brush)]
             for brush in bsp.brushes]
 
 
@@ -121,10 +125,9 @@ def compare(a, b, points):
     b_texinfo = {texinfo_key(t) for t in b.texinfo}
     clip_texinfo = clip_only - a_texinfo
     b_texinfo -= clip_texinfo
-    show = lambda k: f"flags 0x{k[0]:x} value {k[1]} {k[2]!r}"     # noqa: E731
     report.check("texinfo (flags, value, name) set",
-                 [f"only in A: {show(k)}" for k in sorted(a_texinfo - b_texinfo)] +
-                 [f"only in B: {show(k)}" for k in sorted(b_texinfo - a_texinfo)])
+                 [f"only in A: {show_texinfo(k)}" for k in sorted(a_texinfo - b_texinfo)] +
+                 [f"only in B: {show_texinfo(k)}" for k in sorted(b_texinfo - a_texinfo)])
 
     clip_sides_a = sum(1 for brush in a.brushes if brush.contents & CONTENTS_CLIP
                        for s in a.brush_sides(brush) if s.texinfo == -1)
@@ -133,7 +136,7 @@ def compare(a, b, points):
     report.known("clip-side texinfo", f"A has {clip_sides_a} clip brush sides with texinfo -1; "
                  f"{len(clip_texinfo)} texinfos only B's clip brush sides use, left out")
 
-    faces = [f"{name}: face {i} has {show(texinfo_key(t))}" for name, bsp in (("A", a), ("B", b))
+    faces = [f"{name}: face {i} has {show_texinfo(texinfo_key(t))}" for name, bsp in (("A", a), ("B", b))
              for i, t in enumerate(bsp.texinfo_of(f.texinfo) for f in bsp.faces) if t and t.flags & SURF_HINT_SKIP]
     report.check("no hint or skip face", faces)
 
@@ -161,7 +164,8 @@ def compare(a, b, points):
     clusters = [c for c in clusters if c[0] >= 0 and c[1] >= 0]
     hidden = [f"{p} -> {q}: A shows (clusters {ca} -> {qa}), B hides (clusters {cb} -> {qb})"
               for ca, cb, p in clusters for qa, qb, q in clusters if a.visible(ca, qa) and not b.visible(cb, qb)]
-    report.check(f"visibility: B shows what A shows ({len(clusters)} empty points, {len(clusters) ** 2} pairs)", hidden)
+    report.check(f"visibility: B shows what A shows ({len(clusters)} empty points, {len(clusters) ** 2} pairs)",
+                 hidden)
     return report.differences
 
 

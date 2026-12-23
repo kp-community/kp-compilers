@@ -127,25 +127,26 @@ class Bsp:
         """the SHA-256 of the entity text (up to its first zero byte), in hex"""
         return hashlib.sha256(self.entity_bytes).hexdigest()
 
-    # ---- the tree ----
-
-    def _record(self, lump, index, what):
+    def record(self, lump, index, what):
+        """the record at index of a record lump; what names the index in the message when it is outside the lump"""
         records = getattr(self, lump)
         if not 0 <= index < len(records):
             raise BspError(f"{self.name}: {what} {index} is outside the {len(records)} {lump}")
         return records[index]
 
+    # ---- the tree ----
+
     def leaf_at(self, point, model=0):
         """the leaf of model's tree holding point (x, y, z), found as the engine's CM_PointLeafnum_r finds it: the
         node planes in single-precision arithmetic, a point on a plane in front of it"""
         x, y, z = (f32(v) for v in point)
-        num = self._record("models", model, "model").headnode
+        num = self.record("models", model, "model").headnode
         for _ in range(len(self.nodes) + 1):
             if num < 0:
-                self._record("leafs", -1 - num, "leaf")
+                self.record("leafs", -1 - num, "leaf")
                 return -1 - num
-            node = self._record("nodes", num, "node")
-            plane = self._record("planes", node.planenum, "plane of node")
+            node = self.record("nodes", num, "node")
+            plane = self.record("planes", node.planenum, "plane of node")
             kind = plane.type & 0xff        # the engine keeps the type in a byte
             if kind < 3:
                 d = f32((x, y, z)[kind] - plane.dist)
@@ -161,10 +162,10 @@ class Bsp:
         return self.leafs[self.leaf_at((x, y, z), model)].contents
 
     def cluster(self, leaf):
-        return self._record("leafs", leaf, "leaf").cluster
+        return self.record("leafs", leaf, "leaf").cluster
 
     def area(self, leaf):
-        return self._record("leafs", leaf, "leaf").area
+        return self.record("leafs", leaf, "leaf").area
 
     # ---- visibility ----
 
@@ -230,7 +231,7 @@ class Bsp:
         """the texinfo record at index, None for -1 (a brush side with no texinfo)"""
         if index == -1:
             return None
-        return self._record("texinfo", index, "texinfo")
+        return self.record("texinfo", index, "texinfo")
 
 
 def main(argv):

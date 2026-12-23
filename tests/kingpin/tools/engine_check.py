@@ -45,10 +45,15 @@ def palette_pcx():
     return header + pixels + b"\x0c" + bytes(i for i in range(256) for _ in range(3))
 
 
+def stop(message):
+    print(f"engine_check: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
 def program(bin_dir, name):
     path = os.path.join(bin_dir, name + (".exe" if os.name == "nt" else ""))
     if not os.path.isfile(path):
-        raise SystemExit(f"engine_check: no {path}")
+        stop(f"no {path}")
     return path
 
 
@@ -59,7 +64,7 @@ def number(v):
 
 def grid_points(bsp, step):
     """the points of a step-unit grid over the world model's bounds, on multiples of step"""
-    world = bsp.models[0]
+    world = bsp.record("models", 0, "world model")
     axes = []
     for lo, hi in zip(world.mins, world.maxs):
         if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
@@ -132,15 +137,15 @@ def main():
     parser.add_argument("--grid", type=int, default=32, help="the grid step in units (default 32)")
     args = parser.parse_args()
     if args.grid < 1:
-        raise SystemExit("engine_check: --grid must be at least 1")
+        stop("--grid must be at least 1")
     kploader, kpcmodel = program(args.engine_bin, "kploader"), program(args.engine_bin, "kpcmodel")
 
     names = sorted(f[:-4] for f in os.listdir(args.maps) if f.lower().endswith(".bsp"))
     if not names:
-        raise SystemExit(f"engine_check: no .bsp in {args.maps}")
+        stop(f"no .bsp in {args.maps}")
     for name in names:
         if not NAME.match(name):
-            raise SystemExit(f"engine_check: {name}.bsp: name a map with letters, digits, _ and - (at most 40)")
+            stop(f"{name}.bsp: name a map with letters, digits, _ and - (at most 40)")
 
     out = os.path.abspath(args.out)
     shutil.rmtree(out, ignore_errors=True)
