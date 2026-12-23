@@ -373,3 +373,29 @@ TEST_F(kingpinQbsp, originBrushInWorld)
     EXPECT_EQ(KingpinLogCount("Ignoring origin brush in worldspawn"), 1);
     EXPECT_FALSE(KingpinBrushContents(data, {256, 256, 96}).has_value());
 }
+
+// a brush textured common/region, region or common/antiregion is an ordinary solid brush of its model with its
+// texinfo, and the whole map is compiled (observed from the original tools' output)
+TEST_F(kingpinQbsp, regionBrushesSolid)
+{
+    const auto [bsp, data] = KingpinCompile("kp_region.map");
+
+    EXPECT_EQ(KingpinLogCount("region detected"), 0);
+    EXPECT_EQ(KingpinLogCount("anti-regions detected"), 0);
+    // nine room brushes, three region brushes in the world and the func_wall's two
+    EXPECT_EQ(data.dbrushes.size(), 14);
+    ASSERT_EQ(data.dmodels.size(), 2);
+    const std::vector<std::tuple<qvec3d, std::string, int>> region_brushes{{{256, 256, 16}, "common/region", 0},
+        {{784, 256, 16}, "region", 0}, {{144, 400, 16}, "common/antiregion", 0}, {{864, 400, 16}, "common/region", 1}};
+    for (const auto &[centre, name, model] : region_brushes) {
+        EXPECT_EQ(KingpinBrushContents(data, centre, model), 0x1) << name;
+        const mtexinfo_t *texinfo = KingpinFaceTexinfo(data, centre + qvec3d{0, 0, 16}, {0, 0, 1}, model);
+        ASSERT_NE(texinfo, nullptr) << name;
+        EXPECT_EQ(texinfo->texturename, name);
+    }
+    EXPECT_EQ(KingpinBrushContents(data, {960, 400, 16}, 1), 0x1);
+    // both rooms' floors and the doorway's lintel
+    EXPECT_NE(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {128, 128, 0}, {0, 0, 1}), nullptr);
+    EXPECT_NE(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {912, 128, 0}, {0, 0, 1}), nullptr);
+    EXPECT_NE(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {520, 256, 128}, {0, 0, -1}), nullptr);
+}
