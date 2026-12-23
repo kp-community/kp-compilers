@@ -1457,6 +1457,8 @@ bool ConvertBSPFormat(bspdata_t *bspdata, const bspversion_t *to_version)
                 bspdata->bsp = ConvertGenericToQ2BSP<q2bsp_t>(mbsp, to_version);
             } else if (to_version == &bspver_kp) {
                 bspdata->bsp = ConvertGenericToQ2BSP<q2bsp_t>(mbsp, to_version);
+            } else if (to_version == &bspver_kp_qbsp) {
+                bspdata->bsp = ConvertGenericToQ2BSP<q2bsp_qbism_t>(mbsp, to_version);
             } else if (to_version == &bspver_qbism) {
                 bspdata->bsp = ConvertGenericToQ2BSP<q2bsp_qbism_t>(mbsp, to_version);
             } else if (to_version == &bspver_bsp2rmq || to_version == &bspver_h2bsp2rmq) {

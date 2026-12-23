@@ -55,8 +55,8 @@ endif()
 set_source_files_properties(qbsp/kpc_bsp.cc vis/kpc_vis.cc light/kpc_light.cc PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 
 # Kingpin's sources in upstream's libraries
-target_sources(common PRIVATE common/gamedef_kingpin.cc include/common/gamedef_kingpin.hh)
-set_source_files_properties(common/gamedef_kingpin.cc TARGET_DIRECTORY common PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
+target_sources(common PRIVATE common/gamedef_kingpin.cc include/common/gamedef_kingpin.hh common/openlevel.cc include/common/openlevel.hh)
+set_source_files_properties(common/gamedef_kingpin.cc common/openlevel.cc TARGET_DIRECTORY common PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 # images above 8192 pixels per side are refused before they are decoded
 target_compile_definitions(common PRIVATE STBI_MAX_DIMENSIONS=8192)
 
@@ -64,7 +64,7 @@ target_sources(libqbsp PRIVATE qbsp/kpc_qbsp.cc include/qbsp/kpc_qbsp.hh)
 set_source_files_properties(qbsp/kpc_qbsp.cc TARGET_DIRECTORY libqbsp PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 
 if (TARGET tests)
-	set(KPC_TEST_SOURCES tests/kingpin/kingpin_test.cc tests/kingpin/test_kingpin_engine.cc
+	set(KPC_TEST_SOURCES tests/kingpin/kingpin_test.cc tests/kingpin/test_kingpin_engine.cc tests/kingpin/test_kingpin_openlevel.cc
 		tests/kingpin/test_kingpin_gamedef.cc tests/kingpin/test_kingpin_limits.cc tests/kingpin/test_kingpin_onlyents.cc
 		tests/kingpin/test_kingpin_parse.cc tests/kingpin/test_kingpin_qbsp.cc tests/kingpin/test_kingpin_textures.cc)
 	target_sources(tests PRIVATE ${KPC_TEST_SOURCES} tests/kingpin/kingpin_test.hh)

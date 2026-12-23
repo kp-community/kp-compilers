@@ -240,6 +240,29 @@ const bspversion_t bspver_kp{Q2_BSPIDENT, Q2_BSPVERSION, "kingpin", "Kingpin BSP
         {"areas", sizeof(darea_t)},
         {"areaportals", sizeof(dareaportal_t)},
     },
+    &gamedef_kingpin, &bspver_kp_qbsp};
+const bspversion_t bspver_kp_qbsp{Q2_QBISMIDENT, Q2_BSPVERSION, "kingpin-qbsp", "Kingpin QBSP",
+    {
+        {"entities", sizeof(char)},
+        {"planes", sizeof(dplane_t)},
+        {"vertexes", sizeof(qvec3f)},
+        {"visibility", sizeof(uint8_t)},
+        {"nodes", sizeof(q2_dnode_qbism_t)},
+        {"texinfos", sizeof(q2_texinfo_t)},
+        {"faces", sizeof(q2_dface_qbism_t)},
+        {"lighting", sizeof(uint8_t)},
+        {"leafs", sizeof(q2_dleaf_qbism_t)},
+        {"leaffaces", sizeof(uint32_t)},
+        {"leafbrushes", sizeof(uint32_t)},
+        {"edges", sizeof(bsp2_dedge_t)},
+        {"surfedges", sizeof(int32_t)},
+        {"models", sizeof(q2_dmodel_t)},
+        {"brushes", sizeof(dbrush_t)},
+        {"brushsides", sizeof(q2_dbrushside_qbism_t)},
+        {"pop", sizeof(uint8_t)},
+        {"areas", sizeof(darea_t)},
+        {"areaportals", sizeof(dareaportal_t)},
+    },
     &gamedef_kingpin, nullptr};
 
 namespace kingpin
@@ -264,10 +287,13 @@ const bspversion_t *read_version(const bspversion_t *version)
     if (!default_game) {
         return version;
     }
-    if (version != &bspver_q2) {
-        FError("{} is not a Kingpin map (IBSP version 38)", *version);
+    if (version == &bspver_q2) {
+        return &bspver_kp;
     }
-    return &bspver_kp;
+    if (version == &bspver_qbism) {
+        return &bspver_kp_qbsp;
+    }
+    FError("{} is not a Kingpin map (IBSP or QBSP version 38)", *version);
 }
 
 contentflags_t brush_contents(int32_t any_face_flags, contentflags_t base)

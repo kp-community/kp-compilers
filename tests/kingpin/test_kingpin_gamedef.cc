@@ -160,7 +160,7 @@ TEST_F(kingpinFormat, bspverKp)
     EXPECT_EQ(bspver_kp.ident, 0x50534249); // "IBSP"
     EXPECT_EQ(bspver_kp.version, 38);
     EXPECT_EQ(bspver_kp.game, &gamedef_kingpin);
-    EXPECT_EQ(bspver_kp.extended_limits, nullptr);
+    EXPECT_EQ(bspver_kp.extended_limits, &bspver_kp_qbsp);
     ASSERT_EQ(bspver_kp.lumps.size(), 19);
     ASSERT_EQ(bspver_q2.lumps.size(), 19);
     for (size_t i = 0; i < 19; i++) {
@@ -207,7 +207,7 @@ TEST_F(kingpinFormat, otherTargetsRefused)
 TEST_F(kingpinFormat, readVersion)
 {
     EXPECT_EQ(kingpin::read_version(&bspver_q2), &bspver_kp);
-    EXPECT_THROW(kingpin::read_version(&bspver_qbism), std::exception);
+    EXPECT_EQ(kingpin::read_version(&bspver_qbism), &bspver_kp_qbsp);
     EXPECT_THROW(kingpin::read_version(&bspver_q1), std::exception);
 
     kingpin::set_default_game(false);
@@ -227,8 +227,7 @@ TEST_F(kingpinFormat, otherFormatsRefused)
     InitQBSP({"", "-noverbose", (fs::path(testmaps_dir) / "qbsp_func_detail.map").string(), bsp29.string()});
     ProcessFile();
 
-    EXPECT_THAT([&] { KingpinLoad(qbism); },
-        testing::ThrowsMessage<std::exception>(testing::HasSubstr("is not a Kingpin map")));
+    EXPECT_EQ(KingpinLoad(qbism).loadversion, &bspver_kp_qbsp);
     EXPECT_THAT([&] { KingpinLoad(bsp29); },
         testing::ThrowsMessage<std::exception>(testing::HasSubstr("is not a Kingpin map")));
 
