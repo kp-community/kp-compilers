@@ -1,0 +1,106 @@
+# Builds kpc-bsp, kpc-vis and kpc-light and runs the tests through tools/kpc-build.* (Windows; Linux with gcc and
+# clang; Linux with AddressSanitizer on Kingpin's tests), and checks what this fork adds with tools/kpc-scrub.py.
+# Embree and oneTBB are fetched by the build scripts into KPC_DEPS, cached by the hash of cmake/kpc_pins.cmake.
+# Third-party actions are pinned by commit; the version is in the comment beside each.
+name: Kingpin
+
+on:
+  - push
+  - pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (win64-release)
+    runs-on: windows-2022
+    env:
+      KPC_DEPS: C:\kpc-deps
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+          toolset: '14.44'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.KPC_DEPS }}
+          key: kpc-deps-${{ runner.os }}-${{ hashFiles('cmake/kpc_pins.cmake') }}
+      - name: Build and test
+        shell: pwsh
+        run: ./tools/kpc-build.ps1 win64-release
+
+  linux:
+    name: Linux (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [linux-gcc, linux-clang]
+    env:
+      KPC_DEPS: /opt/kpc-deps
+    steps:
+      # git before the checkout, so that it is a clone with history and submodules; llvm for clang's llvm-ar
+      - name: Install the build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            gcc g++ clang llvm cmake ninja-build git python3 curl ca-certificates coreutils tar gzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      # the checkout belongs to another user than the container's root; git describe needs it marked safe
+      - name: Mark the checkout safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.KPC_DEPS }}
+          key: kpc-deps-${{ runner.os }}-${{ hashFiles('cmake/kpc_pins.cmake') }}
+      - name: Build and test
+        run: tools/kpc-build.sh ${{ matrix.preset }}
+
+  # Kingpin's tests only: upstream's are not free of leaks and undefined behaviour, and run in full in the other jobs.
+  sanitizers:
+    name: Linux (linux-asan, Kingpin's tests)
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      KPC_DEPS: /opt/kpc-deps
+    steps:
+      - name: Install the build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            gcc g++ cmake ninja-build git python3 curl ca-certificates coreutils tar gzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Mark the checkout safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.KPC_DEPS }}
+          key: kpc-deps-${{ runner.os }}-${{ hashFiles('cmake/kpc_pins.cmake') }}
+      - name: Build and test
+        run: tools/kpc-build.sh linux-asan 'kingpin*'
+
+  scrub:
+    name: Scrub
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the added lines and commit messages
+        run: python3 tools/kpc-scrub.py
