@@ -1,8 +1,12 @@
-"""Reads a Quake II map file as Kingpin loads it (IBSP, version 38), for the tools beside it and by hand:
+"""Reads a Quake II map file as Kingpin loads it (IBSP or QBSP, version 38), for the tools beside it and by hand:
 
     python -I tests/kingpin/tools/bspread.py FILE.bsp
 
-prints the record count of each lump, or the reason the file is refused (exit 1).
+prints the layout and the record count of each lump, or the reason the file is refused (exit 1).
+
+The layout comes from the ident: IBSP has Quake II's records, QBSP the same 19 lumps with seven records wider (nodes,
+faces, leafs, leaf faces, leaf brushes, edges and brush sides: 32-bit numbers, a leaf's bounds as floats). Everything
+read from a map is the same for both layouts.
 
 Every offset and length is checked before it is used: a file whose header or a lump lies outside the file, a lump that
 is not a whole number of records, or an index that points outside its lump is refused with a BspError naming what is
@@ -16,7 +20,6 @@ import struct
 import sys
 from collections import namedtuple
 
-IDENT = b"IBSP"
 VERSION = 38
 LUMPS = ("entities", "planes", "vertexes", "visibility", "nodes", "texinfo", "faces", "lighting", "leafs", "leaffaces",
          "leafbrushes", "edges", "surfedges", "models", "brushes", "brushsides", "pop", "areas", "areaportals")
@@ -40,9 +43,9 @@ def _name(raw):
     return raw.split(b"\0", 1)[0].decode("latin-1")
 
 
-# the record lumps: their record (as qcommon/qfiles.h lays it out, little-endian, unpadded) and what a record becomes;
-# contents and surface flags are read unsigned
-RECORDS = {
+# the record lumps of IBSP: their record (as qcommon/qfiles.h lays it out, little-endian, unpadded) and what a record
+# becomes; contents and surface flags are read unsigned
+IBSP_RECORDS = {
     "planes": ("<4fi", lambda r: Plane(r[0:3], r[3], r[4])),
     "vertexes": ("<3f", tuple),
     "nodes": ("<3i6h2H", lambda r: Node(r[0], r[1:3], r[3:6], r[6:9], r[9], r[10])),
@@ -59,6 +62,19 @@ RECORDS = {
     "areas": ("<ii", lambda r: Area(*r)),
     "areaportals": ("<ii", lambda r: Areaportal(*r)),
 }
+# the record lumps of each layout, by ident: QBSP widens seven of IBSP's records
+RECORDS = {
+    b"IBSP": IBSP_RECORDS,
+    b"QBSP": IBSP_RECORDS | {
+        "nodes": ("<3i6f2I", lambda r: Node(r[0], r[1:3], r[3:6], r[6:9], r[9], r[10])),
+        "faces": ("<Iiiii4Bi", lambda r: Face(r[0], r[1], r[2], r[3], r[4], r[5:9], r[9])),
+        "leafs": ("<Iii3f3f4I", lambda r: Leaf(r[0], r[1], r[2], r[3:6], r[6:9], r[9], r[10], r[11], r[12])),
+        "leaffaces": ("<I", lambda r: r[0]),
+        "leafbrushes": ("<I", lambda r: r[0]),
+        "edges": ("<2I", tuple),
+        "brushsides": ("<Ii", lambda r: Brushside(*r)),
+    },
+}
 
 _FLOAT = struct.Struct("<f")
 
@@ -72,12 +88,13 @@ def f32(x):
 
 
 class BspError(Exception):
-    """the file is not an IBSP 38 map this module can read: the message says what is wrong"""
+    """the file is not an IBSP or QBSP 38 map this module can read: the message says what is wrong"""
 
 
 class Bsp:
-    """An IBSP 38 file read whole. Each record lump is a list attribute named as in LUMPS (planes, nodes, texinfo,
-    ...); entities is the entity text up to its first zero byte; visibility, lighting and pop are bytes."""
+    """An IBSP or QBSP 38 file read whole; layout is its ident ("IBSP" or "QBSP"). Each record lump is a list
+    attribute named as in LUMPS (planes, nodes, texinfo, ...); entities is the entity text up to its first zero byte;
+    visibility, lighting and pop are bytes."""
 
     def __init__(self, data, name="<bytes>"):
         self.name = name
@@ -86,8 +103,10 @@ class Bsp:
             raise BspError(f"{name}: {len(data)} bytes, shorter than the {HEADER.size}-byte header")
         fields = HEADER.unpack_from(data, 0)
         ident, version = fields[0], fields[1]
-        if ident != IDENT or version != VERSION:
-            raise BspError(f"{name}: ident {ident!r} version {version}, not an IBSP {VERSION} file")
+        if ident not in RECORDS or version != VERSION:
+            raise BspError(f"{name}: ident {ident!r} version {version}, not an IBSP or QBSP {VERSION} file")
+        self.layout = ident.decode("ascii")
+        self.records = RECORDS[ident]
         self.lumps = {}
         raw = {}
         for i, lump in enumerate(LUMPS):
@@ -97,7 +116,7 @@ class Bsp:
                                f"file of {len(data)} bytes")
             self.lumps[lump] = (offset, length)
             raw[lump] = data[offset:offset + length]
-        for lump, (fmt, make) in RECORDS.items():
+        for lump, (fmt, make) in self.records.items():
             record = struct.Struct(fmt)
             if len(raw[lump]) % record.size:
                 raise BspError(f"{name}: lump {lump} has {len(raw[lump])} bytes, not a whole number of "
@@ -124,7 +143,7 @@ class Bsp:
 
     def count(self, lump):
         """the number of records of a record lump, the number of bytes of the others"""
-        if lump in RECORDS:
+        if lump in self.records:
             return len(getattr(self, lump))
         return self.lumps[lump][1]
 
@@ -256,6 +275,7 @@ def main(argv):
     except BspError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
+    print(f"layout       {bsp.layout}")
     for lump in LUMPS:
         offset, length = bsp.lumps[lump]
         print(f"{lump:12} {bsp.count(lump):8}  (offset {offset}, {length} bytes)")

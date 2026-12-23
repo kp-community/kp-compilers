@@ -1,18 +1,20 @@
-"""Loads compiled maps with the Kingpin engine's own loader programs and checks what they report against bspread:
+"""Loads compiled maps (IBSP or QBSP) with the Kingpin engine's own loader programs and checks what they report against
+bspread:
 
     python -I tests/kingpin/tools/engine_check.py --engine-bin DIR --maps DIR --out DIR [--grid 32]
 
 --engine-bin holds kploader (the renderer's map loader) and kpcmodel (the collision map), built from the engine's
-tests/loaders at the commit KPC_ENGINE_COMMIT names (cmake/kpc_pins.cmake). Every .bsp directly in --maps is one map;
-its name (the file name without .bsp) is letters, digits, _ and - only. --out is a new or empty folder, or one this
-tool wrote (which it empties first). The maps are laid out there as the engine's loader tests lay out their cases:
-OUT/game/main/maps/NAME.bsp, the manifest OUT/cases.txt with a map case for kploader and a ctrace case for kpcmodel,
-and beside each map the queries file NAME.queries: the collision map's counts, then CM_PointContents at every point of
-a GRID-unit grid over the world model's bounds and at the centre of every leaf.
+tests/loaders at the commit KPC_ENGINE_COMMIT names (cmake/kpc_pins.cmake), or, for QBSP maps, at a commit whose loaders
+read both layouts. Every .bsp directly in --maps is one map; its name (the file name without .bsp) is letters, digits, _
+and - only. --out is a new or empty folder, or one this tool wrote (which it empties first). The maps are laid out there
+as the engine's loader tests lay out their cases: OUT/game/main/maps/NAME.bsp, the manifest OUT/cases.txt with a map
+case for kploader and a ctrace case for kpcmodel, and beside each map the queries file NAME.queries: the collision map's
+counts, then CM_PointContents at every point of a GRID-unit grid over the world model's bounds and at the centre of
+every leaf.
 
 A map passes when both programs take it (verdict=ok), every count they report equals bspread's, the clusters and areas
-of the leaves are bspread's, and every point's contents equal bspread's point_contents. Prints one row per map and the
-differences under it; exit 1 when a map fails, 2 when the check cannot run.
+of the leaves are bspread's, and every point's contents equal bspread's point_contents. Prints one row per map (with its
+layout) and the differences under it; exit 1 when a map fails, 2 when the check cannot run.
 """
 import argparse
 import math
@@ -202,9 +204,10 @@ def main():
     for name in names:
         p = problems[name]
         ref, cm = ref_results.get(name, {}), cm_results.get(name, {})
-        point_text = "-"
+        point_text, layout = "-", "-"
         if name in bsps:
             bsp, contents = bsps[name]
+            layout = bsp.layout
             for what, result, rc in (("kploader", ref, ref_rc), ("kpcmodel", cm, cm_rc)):
                 if result.get("verdict") != "ok":
                     p.append(f"{what}: verdict={result.get('verdict', '(none)')} {result.get('msg', '')} "
@@ -224,15 +227,17 @@ def main():
                         if wrong <= SHOWN:
                             p.append(f"point {point}: kpcmodel {got}, bspread {want:x}")
                 point_text = f"{len(points[name]) - wrong}/{len(points[name])}"
-        rows.append((name, ref.get("verdict", "-"), cm.get("verdict", "-"), point_text, "ok" if not p else "FAIL"))
+        rows.append((name, layout, ref.get("verdict", "-"), cm.get("verdict", "-"), point_text,
+                     "ok" if not p else "FAIL"))
 
-    widths = [max(len(r[i]) for r in rows + [("map", "kploader", "kpcmodel", "points", "result")]) for i in range(5)]
-    print("  ".join(h.ljust(w) for h, w in zip(("map", "kploader", "kpcmodel", "points", "result"), widths)))
+    heading = ("map", "layout", "kploader", "kpcmodel", "points", "result")
+    widths = [max(len(r[i]) for r in rows + [heading]) for i in range(len(heading))]
+    print("  ".join(h.ljust(w) for h, w in zip(heading, widths)))
     for row in rows:
         print("  ".join(v.ljust(w) for v, w in zip(row, widths)))
         for line in problems[row[0]][:2 * SHOWN]:
             print(f"    {line}")
-    failed = sum(1 for r in rows if r[4] != "ok")
+    failed = sum(1 for r in rows if r[-1] != "ok")
     print(f"engine_check: {len(rows) - failed} of {len(rows)} maps pass ({out})")
     return 1 if failed else 0
 
