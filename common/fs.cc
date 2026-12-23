@@ -97,8 +97,12 @@ struct pak_archive : archive_like
 
         pakstream >= header;
 
-        if (header.magic != std::array<char, 4>{'P', 'A', 'C', 'K'}) {
+        if (!pakstream || header.magic != std::array<char, 4>{'P', 'A', 'C', 'K'}) {
             throw std::runtime_error("Bad magic");
+        }
+        const uintmax_t pak_size = file_size(pathname);
+        if (header.offset > pak_size || header.size > pak_size - header.offset) {
+            throw std::runtime_error("Directory outside the file");
         }
 
         size_t totalFiles = header.size / sizeof(pak_file);
@@ -112,7 +116,11 @@ struct pak_archive : archive_like
 
             pakstream >= file;
 
-            files[file.name.data()] = std::make_tuple(file.offset, file.size);
+            if (!pakstream || file.offset > pak_size || file.size > pak_size - file.offset) {
+                throw std::runtime_error("File data outside the file");
+            }
+            files[std::string(file.name.data(), strnlen(file.name.data(), file.name.size()))] =
+                std::make_tuple(file.offset, file.size);
         }
     }
 
