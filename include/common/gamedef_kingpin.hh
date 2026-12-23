@@ -106,5 +106,6 @@ std::vector<img::extension_info_t> texture_extensions();
 // -onlyents: the entity lump of the IBSP 38 file bsp becomes entities (the text, without its terminator) and the other
 // 18 lumps are copied as bytes; the header and every lump are checked against the file's size first, and a file that
 // fails is refused
+// BSPX lumps after the 19 are kept, each directory entry checked against the file first
 void replace_entity_lump(const fs::path &bsp, const std::string &entities);
 } // namespace kingpin

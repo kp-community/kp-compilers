@@ -23,8 +23,11 @@
 #include "kingpin_test.hh"
 
 #include <common/entdata.h>
+#include <common/gamedef_kingpin.hh>
 
 #include <gmock/gmock.h>
+
+#include <cstring>
 
 class kingpinOnlyents : public kingpin_test
 {
@@ -122,5 +125,111 @@ TEST_F(kingpinOnlyents, existingWorkFolderKept)
     EXPECT_THAT([&] { KingpinRun({"-onlyents"}, KingpinMapsDir() / "kp_onlyents_key.map", bsp); },
         testing::ThrowsMessage<std::exception>(testing::HasSubstr("exists: remove it and run -onlyents again")));
     EXPECT_TRUE(fs::is_regular_file(mine));
+    EXPECT_EQ(KingpinReadFile(bsp), file);
+}
+
+// file with a BSPX directory after its lumps (4-byte aligned, as upstream writes it) holding lumps, each 4-byte aligned
+static std::vector<uint8_t> with_bspx(
+    std::vector<uint8_t> file, const std::vector<std::pair<std::string, std::vector<uint8_t>>> &lumps)
+{
+    const size_t bspx = (file.size() + 3) & ~size_t(3);
+    file.resize(bspx + 8 + 32 * lumps.size(), 0);
+    std::memcpy(file.data() + bspx, "BSPX", 4);
+    file = KingpinWithU32(std::move(file), bspx + 4, uint32_t(lumps.size()));
+    for (size_t i = 0; i < lumps.size(); i++) {
+        const size_t entry = bspx + 8 + 32 * i;
+        std::memcpy(file.data() + entry, lumps[i].first.data(), lumps[i].first.size());
+        file = KingpinWithU32(std::move(file), entry + 24, uint32_t(file.size()));
+        file = KingpinWithU32(std::move(file), entry + 28, uint32_t(lumps[i].second.size()));
+        file.insert(file.end(), lumps[i].second.begin(), lumps[i].second.end());
+        file.resize((file.size() + 3) & ~size_t(3), 0);
+    }
+    return file;
+}
+
+// the BSPX lumps LoadBSPFile reads from bsp
+static bspxentries_t load_bspx(fs::path bsp)
+{
+    bspdata_t bspdata;
+    LoadBSPFile(bsp, &bspdata);
+    return bspdata.bspx.entries;
+}
+
+// the offset of the BSPX directory with_bspx writes after the lumps of a compiled file
+static size_t bspx_directory(const std::vector<uint8_t> &compiled)
+{
+    return (compiled.size() + 3) & ~size_t(3);
+}
+
+// a light option's BSPX lumps survive an entity change
+TEST_F(kingpinOnlyents, bspxLumpsKept)
+{
+    const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
+    const std::vector<uint8_t> lmshift(before.dfaces.size(), 4);
+    const std::vector<uint8_t> odd{1, 2, 3, 4, 5, 6, 7};
+    KingpinWriteFile(bsp, with_bspx(KingpinReadFile(bsp), {{"LMSHIFT", lmshift}, {"ODD_LENGTH", odd}}));
+    const auto lumps = KingpinRawLumps(bsp);
+
+    KingpinRun({"-onlyents"}, KingpinMapsDir() / "kp_onlyents_key.map", bsp);
+
+    const auto updated = KingpinRawLumps(bsp);
+    for (size_t i = 1; i < lumps.size(); i++) {
+        EXPECT_EQ(updated[i], lumps[i]) << "lump " << i;
+    }
+    EXPECT_EQ(load_bspx(bsp), (bspxentries_t{{"LMSHIFT", lmshift}, {"ODD_LENGTH", odd}}));
+    EXPECT_EQ(EntData_Parse(KingpinLoad(bsp)).front().get("message"), "changed");
+}
+
+// a .bsp from anyone: an entry that lies outside the file is left out with LoadBSPFile's warning, the others kept
+TEST_F(kingpinOnlyents, bspxEntryOutsideFileLeftOut)
+{
+    const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
+    const std::vector<uint8_t> compiled = KingpinReadFile(bsp);
+    const std::vector<uint8_t> kept{9, 8, 7, 6};
+    std::vector<uint8_t> file = with_bspx(compiled, {{"OUTSIDE", {1, 2, 3, 4}}, {"KEPT", kept}});
+    file = KingpinWithU32(std::move(file), bspx_directory(compiled) + 8 + 24, uint32_t(file.size() + 4));
+    KingpinWriteFile(bsp, file);
+
+    kingpin::replace_entity_lump(bsp, before.dentdata);
+
+    EXPECT_EQ(KingpinLogCount("WARNING: invalid BSPX lump at index 0"), 1);
+    EXPECT_EQ(load_bspx(bsp), (bspxentries_t{{"KEPT", kept}}));
+}
+
+// a directory whose entries do not fit the file is left out whole, with a warning
+TEST_F(kingpinOnlyents, bspxDirectoryPastFileLeftOut)
+{
+    const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
+    const std::vector<uint8_t> compiled = KingpinReadFile(bsp);
+    std::vector<uint8_t> file = with_bspx(compiled, {{"LMSHIFT", std::vector<uint8_t>(before.dfaces.size(), 4)}});
+    file = KingpinWithU32(std::move(file), bspx_directory(compiled) + 4, 0x10000000);
+    KingpinWriteFile(bsp, file);
+
+    KingpinRun({"-onlyents"}, KingpinMapsDir() / "kp_onlyents_key.map", bsp);
+
+    EXPECT_EQ(KingpinLogCount("a BSPX directory of 268435456 lumps does not fit the file: no BSPX lump is kept"), 1);
+    EXPECT_TRUE(load_bspx(bsp).empty());
+    EXPECT_EQ(EntData_Parse(KingpinLoad(bsp)).front().get("message"), "changed");
+}
+
+// entries that repeat the same bytes are refused when the file would pass INT32_MAX bytes, before any is copied
+TEST_F(kingpinOnlyents, bspxRepeatedEntriesPastLimitRefused)
+{
+    const auto [bsp, before] = KingpinCompile("kp_onlyents.map");
+    const std::vector<uint8_t> compiled = KingpinReadFile(bsp);
+    // entries each naming the whole compiled file, enough of them to pass INT32_MAX bytes
+    const size_t count = INT32_MAX / compiled.size() + 1;
+    std::vector<uint8_t> file = with_bspx(compiled, {});
+    const size_t bspx = bspx_directory(compiled);
+    file = KingpinWithU32(std::move(file), bspx + 4, uint32_t(count));
+    file.resize(bspx + 8 + 32 * count, 0);
+    for (size_t i = 0; i < count; i++) {
+        file = KingpinWithU32(std::move(file), bspx + 8 + 32 * i + 28, uint32_t(compiled.size()));
+    }
+    KingpinWriteFile(bsp, file);
+
+    EXPECT_THAT([&] { KingpinRun({"-onlyents"}, KingpinMapsDir() / "kp_onlyents_key.map", bsp); },
+        testing::ThrowsMessage<std::exception>(testing::AllOf(testing::HasSubstr("kp_onlyents.bsp"),
+            testing::HasSubstr("would be larger than an IBSP file can be with its BSPX lumps"))));
     EXPECT_EQ(KingpinReadFile(bsp), file);
 }

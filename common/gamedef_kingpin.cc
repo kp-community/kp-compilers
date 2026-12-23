@@ -20,11 +20,14 @@
 #include <common/gamedef_kingpin.hh>
 
 #include <common/bspfile_q2.hh>
+#include <common/bspxfile.hh>
 #include <common/cmdlib.hh>
 #include <common/fs.hh>
 #include <common/log.hh>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 
 // Quake II's game definition, reached when called (it lives in another file, so not while this one initialises)
@@ -390,12 +393,80 @@ std::vector<img::extension_info_t> texture_extensions()
     return extensions;
 }
 
+// The BSPX lumps of file appended to lumps, which the written file holds from offset_of_lumps: the directory where
+// LoadBSPFile looks (after the furthest end of the 19 lumps, 4-byte aligned, "BSPX"), then each lump 4-byte aligned, as
+// upstream writes them, with its offset rewritten. An entry outside the file is left out with LoadBSPFile's warning,
+// and a directory whose entries do not fit the file is left out whole; the file is refused when the lumps kept would
+// take it past INT32_MAX bytes, before any is copied.
+static void append_bspx(
+    const fs::path &bsp, const ibsp_file_t &file, std::vector<uint8_t> &lumps, size_t offset_of_lumps)
+{
+    uint64_t start = 0;
+    for (const lump_t &lump : file.header.lumps) {
+        start = std::max(start, uint64_t(uint32_t(lump.fileofs)) + uint32_t(lump.filelen));
+    }
+    start = (start + 3) & ~uint64_t(3);
+    const size_t size = file.data.size();
+    if (start + sizeof(bspx_header_t) > size) {
+        return;
+    }
+    imemstream stream(file.data.data() + start, size - start);
+    stream >> endianness<std::endian::little>;
+    bspx_header_t header;
+    stream >= header;
+    if (memcmp(header.id.data(), "BSPX", 4)) {
+        logging::print("WARNING: invalid BSPX header\n");
+        return;
+    }
+    if (header.numlumps > (size - start - sizeof(bspx_header_t)) / sizeof(bspx_lump_t)) {
+        logging::print("WARNING: {}: a BSPX directory of {} lumps does not fit the file: no BSPX lump is kept\n", bsp,
+            header.numlumps);
+        return;
+    }
+
+    // the entries kept, and the size of the written file with them (64-bit, checked after each entry)
+    std::vector<bspx_lump_t> kept;
+    uint64_t end = offset_of_lumps + lumps.size() + sizeof(bspx_header_t);
+    for (uint32_t i = 0; i < header.numlumps; i++) {
+        bspx_lump_t lump;
+        stream >= lump;
+        if (lump.fileofs > size || lump.filelen > size - lump.fileofs) {
+            logging::print("WARNING: invalid BSPX lump at index {}\n", i);
+            continue;
+        }
+        kept.push_back(lump);
+        end += sizeof(bspx_lump_t) + ((uint64_t(lump.filelen) + 3) & ~uint64_t(3));
+        if (end > uint64_t(INT32_MAX)) {
+            FError("{} would be larger than an IBSP file can be with its BSPX lumps", bsp);
+        }
+    }
+    if (kept.empty()) {
+        return;
+    }
+
+    const size_t directory = lumps.size();
+    lumps.reserve(size_t(end - offset_of_lumps));
+    lumps.resize(directory + sizeof(bspx_header_t) + sizeof(bspx_lump_t) * kept.size(), 0);
+    for (bspx_lump_t &lump : kept) {
+        const auto first = file.data.begin() + lump.fileofs;
+        lump.fileofs = uint32_t(offset_of_lumps + lumps.size());
+        lumps.insert(lumps.end(), first, first + lump.filelen);
+        lumps.resize((lumps.size() + 3) & ~size_t(3), 0);
+    }
+    omemstream out(lumps.data() + directory, sizeof(bspx_header_t) + sizeof(bspx_lump_t) * kept.size());
+    out << endianness<std::endian::little>;
+    out <= bspx_header_t(uint32_t(kept.size()));
+    for (const bspx_lump_t &lump : kept) {
+        out <= lump;
+    }
+}
+
 void replace_entity_lump(const fs::path &bsp, const std::string &entities)
 {
     const ibsp_file_t file = read_ibsp(bsp);
 
-    // the lumps in order, each 4-byte aligned, as upstream writes them; the entity text with its terminator. Anything
-    // after the lumps (upstream's BSPX lumps) is not kept: the engine reads none, and their offsets would no longer
+    // the lumps in order, each 4-byte aligned, as upstream writes them; the entity text with its terminator. Then the
+    // BSPX lumps after them (append_bspx), each with its offset rewritten so that the directory's offsets still
     // hold.
     q2_dheader_t header{Q2_BSPIDENT, Q2_BSPVERSION, {}};
     std::vector<uint8_t> lumps;
@@ -415,6 +486,7 @@ void replace_entity_lump(const fs::path &bsp, const std::string &entities)
         header.lumps[i] = {int32_t(offset), int32_t(end - offset)};
         lumps.resize((lumps.size() + 3) & ~size_t(3), 0);
     }
+    append_bspx(bsp, file, lumps, ibsp_header_size);
 
     std::ofstream f(bsp, std::ios_base::out | std::ios_base::binary | std::ios_base::trunc);
     f << endianness<std::endian::little>;
