@@ -23,6 +23,7 @@
 
 #include <common/bsputils.hh>
 #include <common/entdata.h>
+#include <common/gamedef_kingpin.hh>
 
 #include <algorithm>
 #include <set>
@@ -80,9 +81,9 @@ struct luxels_t
     std::vector<uint8_t> data;
 };
 
-static luxels_t lightmap(const std::string &name, const std::string &map)
+// bsp's lightmaps
+static luxels_t face_luxels(const mbsp_t &bsp)
 {
-    const mbsp_t bsp = lit(name, map).data;
     std::set<int32_t> starts{static_cast<int32_t>(bsp.dlightdata.size())};
     for (const mface_t &face : bsp.dfaces) {
         starts.insert(face.lightofs);
@@ -95,6 +96,12 @@ static luxels_t lightmap(const std::string &name, const std::string &map)
         }
     }
     return luxels;
+}
+
+// the lightmaps of the map written as name.map, compiled and lit
+static luxels_t lightmap(const std::string &name, const std::string &map)
+{
+    return face_luxels(lit(name, map).data);
 }
 
 // the sum of every third byte from channel (0 red, 1 green, 2 blue), or of all bytes
@@ -154,6 +161,24 @@ TEST_F(kingpinLightKeys, colorLightAndNegativeLight)
     EXPECT_EQ(plain, lightmap("underscore", room(kv("_light", "300"))));
     const std::string dark = "{\n\"classname\" \"light\"\n\"origin\" \"256 256 128\"\n\"light\" \"-150\"\n}\n";
     EXPECT_LT(total(lightmap("negative", room(room_light, {}, dark))), total(plain));
+}
+
+// a 0-255 _color, written by kpc-bsp on the 0-1 scale, lights the map exactly as the 0-255 value does (one thread:
+// the same sums in the same order), and kpc-light keeps the written value
+TEST_F(kingpinLightKeys, colorScaleKeepsLighting)
+{
+    const fs::path path = KingpinTestDir() / "color.map";
+    KingpinWriteText(path, room(room_light + kv("_color", "255 220 170")));
+    const kingpin_compiled_t compiled = KingpinCompile(path);
+    const fs::path copy = KingpinTestDir() / "color255.bsp";
+    fs::copy_file(compiled.bsp, copy);
+    kingpin::replace_entity_lump(
+        copy, replaced(compiled.data.dentdata, "\"1 0.8627451 0.6666667\"", "\"255 220 170\""));
+
+    const mbsp_t scaled = KingpinLightBsp(compiled.bsp, {"-threads", "1"}).data;
+    const mbsp_t as_written = KingpinLightBsp(copy, {"-threads", "1"}).data;
+    EXPECT_EQ(face_luxels(scaled).data, face_luxels(as_written).data);
+    EXPECT_NE(EntData_Find(EntData_Parse(scaled), "_color", "1 0.8627451 0.6666667"), nullptr);
 }
 
 TEST_F(kingpinLightKeys, falloffFormulas)

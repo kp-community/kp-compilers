@@ -83,14 +83,18 @@ mbsp_t KingpinLoad(fs::path bsp)
     return std::move(std::get<mbsp_t>(bspdata.bsp));
 }
 
-kingpin_compiled_t KingpinLight(const fs::path &map, const std::vector<std::string> &light_args)
+kingpin_compiled_t KingpinLightBsp(const fs::path &bsp, const std::vector<std::string> &light_args)
 {
-    const fs::path bsp = KingpinCompile(map).bsp;
     std::vector<std::string> args{tests_verbose ? "-verbose" : "-noverbose", "-path", KingpinMapsDir().string()};
     args.insert(args.end(), light_args.begin(), light_args.end());
     args.push_back(bsp.string());
     kpc_light_main(args);
     return {bsp, KingpinLoad(bsp)};
+}
+
+kingpin_compiled_t KingpinLight(const fs::path &map, const std::vector<std::string> &light_args)
+{
+    return KingpinLightBsp(KingpinCompile(map).bsp, light_args);
 }
 
 std::vector<uint8_t> KingpinReadFile(const fs::path &path)

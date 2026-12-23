@@ -25,6 +25,8 @@
 #include <qbsp/qbsp.hh>
 #include <common/bsputils.hh>
 #include <common/entdata.h>
+#include <common/gamedef_kingpin.hh>
+#include <common/settings.hh>
 
 #include <cmath>
 #include <fstream>
@@ -355,6 +357,110 @@ TEST_F(kingpinQbsp, entitiesKept)
     const entdict_t *light = EntData_Find(entities, "_color", "1 0.8 0.6");
     ASSERT_NE(light, nullptr);
     EXPECT_EQ(light->get("light"), "300");
+}
+
+// the room with the entities and the worldspawn keys, written into the test's folder and compiled; its entity lump
+static std::vector<entdict_t> compiled_entities(const std::string &entities, const std::string &world_keys = {})
+{
+    std::string map = KingpinRoomMap({}, entities);
+    const std::string world = "\"classname\" \"worldspawn\"\n";
+    map.replace(map.find(world), world.size(), world + world_keys);
+    const fs::path path = KingpinTestDir() / "colors.map";
+    KingpinWriteText(path, map);
+    return EntData_Parse(KingpinCompile(path).data);
+}
+
+// a point entity's text
+static std::string point_entity(const std::string &classname, const std::string &origin, const std::string &keys)
+{
+    return fmt::format("{{\n\"classname\" \"{}\"\n\"origin\" \"{}\"\n{}}}\n", classname, origin, keys);
+}
+
+// a light's _color in 0-255, not all within 0-1, is divided by 255; any other _color is kept, with no warning
+TEST_F(kingpinQbsp, lightColorsOnUnitScale)
+{
+    // classname, origin, _color in the .map, _color in the entity lump
+    const std::tuple<std::string, std::string, std::string, std::string> colors[] = {
+        {"light", "64 64 64", "255 220 170", "1 0.8627451 0.6666667"},
+        {"light", "96 64 64", "255 0.01 0", "1 0.000039215687 0"},
+        {"light_bulb", "128 64 64", "255 128 64", "1 0.5019608 0.2509804"},
+        {"lightflare", "160 64 64", "0 0 255", "0 0 1"},
+        {"light", "192 64 64", "1 0.5 0.25", "1 0.5 0.25"},
+        {"light", "224 64 64", "1 1 1", "1 1 1"},
+        {"light", "256 64 64", "0 0 0", "0 0 0"},
+        {"target_speaker", "288 64 64", "255 0 0", "255 0 0"},
+    };
+    std::string entities;
+    for (const auto &[classname, origin, color, written] : colors) {
+        entities += point_entity(classname, origin, fmt::format("\"_color\" \"{}\"\n", color));
+    }
+    entities += point_entity("light", "320 64 64", "\"_COLOR\" \"255 0 0\"\n");
+
+    const std::vector<entdict_t> lump = compiled_entities(entities, "\"_sunlight_color\" \"255 0 0\"\n");
+    for (const auto &[classname, origin, color, written] : colors) {
+        const entdict_t *entity = EntData_Find(lump, "origin", origin);
+        ASSERT_NE(entity, nullptr) << origin;
+        EXPECT_EQ(entity->get("classname"), classname);
+        EXPECT_EQ(entity->get("_color"), written) << classname << " " << color;
+    }
+    const entdict_t *miscased = EntData_Find(lump, "origin", "320 64 64");
+    ASSERT_NE(miscased, nullptr);
+    EXPECT_EQ(miscased->get("_COLOR"), "255 0 0");
+    EXPECT_FALSE(miscased->has("_color"));
+    EXPECT_EQ(lump.at(0).get("_sunlight_color"), "255 0 0");
+    EXPECT_EQ(KingpinLogCount("has _color"), 0);
+}
+
+// a light's _color that is not three numbers within 0-255 is written as it is, with a warning naming the light
+TEST_F(kingpinQbsp, lightColorsNotNumbersKept)
+{
+    const std::string colors[] = {
+        "255 220", "255 abc 0", "255 220 170 5", "nan 0 0", "255x 0 0", "300 0 0", "-1 0 0", "1e39 0 0"};
+    std::string entities;
+    for (size_t i = 0; i < std::size(colors); i++) {
+        entities += point_entity("light", fmt::format("{} 64 64", 64 + 32 * i), "\"_color\" \"" + colors[i] + "\"\n");
+    }
+
+    const std::vector<entdict_t> lump = compiled_entities(entities);
+    for (size_t i = 0; i < std::size(colors); i++) {
+        const entdict_t *light = EntData_Find(lump, "origin", fmt::format("{} 64 64", 64 + 32 * i));
+        ASSERT_NE(light, nullptr) << colors[i];
+        EXPECT_EQ(light->get("_color"), colors[i]);
+    }
+    EXPECT_EQ(KingpinLogCount("that is not three numbers; written as it is"), 5);
+    EXPECT_EQ(KingpinLogCount("outside 0-255; written as it is"), 3);
+    EXPECT_EQ(KingpinLogCount("WARNING: light at 64 64 64 has _color \"255 220\" that is not three numbers"), 1);
+    EXPECT_EQ(KingpinLogCount("WARNING: light at 224 64 64 has _color \"300 0 0\" outside 0-255"), 1);
+}
+
+// the colour light reads from a light's _color value, through upstream's reader
+static qvec3f light_color(const std::string &value)
+{
+    settings::setting_container reader;
+    settings::setting_color color{&reader, "color", 255.0, 255.0, 255.0};
+    reader.set_setting("_color", value, settings::source::MAP);
+    return color.value();
+}
+
+// every whole 0-255 component, divided by 255, reads back in light as the colour it was written from; a second pass
+// keeps the written value
+TEST_F(kingpinQbsp, lightColorScaleExact)
+{
+    for (int c = 0; c <= 255; c++) {
+        for (const std::string &value : {fmt::format("{} 255 0", c), fmt::format("{} 0 0", c)}) {
+            entdict_t light{{"classname", "light"}, {"_color", value}};
+            kingpin::scale_light_color(light);
+            const std::string written = light.get("_color");
+            EXPECT_EQ(light_color(written), light_color(value)) << value << " written " << written;
+            kingpin::scale_light_color(light);
+            EXPECT_EQ(light.get("_color"), written) << value;
+        }
+    }
+    for (const std::string value : {"0 0 0", "1 0 0"}) {
+        entdict_t light{{"classname", "light"}, {"_color", value}};
+        kingpin::scale_light_color(light);
+        EXPECT_EQ(light.get("_color"), value);
+    }
 }
 
 TEST_F(kingpinQbsp, clipBrushes)
