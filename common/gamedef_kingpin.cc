@@ -287,7 +287,8 @@ void set_default_game(bool kingpin)
 std::vector<std::string> default_args(std::string_view program)
 {
     if (program == "kpc-bsp") {
-        return {"-q2bsp", "-basedir", gamedef_kingpin.default_base_dir, "-includeskip"};
+        return {"-q2bsp", "-basedir", gamedef_kingpin.default_base_dir, "-includeskip", "-tjunc", "rotate", "-maxedges",
+            "20"};
     }
     return {"-basedir", gamedef_kingpin.default_base_dir};
 }
