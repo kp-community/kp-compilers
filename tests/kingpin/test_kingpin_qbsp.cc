@@ -315,7 +315,7 @@ TEST_F(kingpinQbsp, subdivision240)
 // the engine's surface extents (bounds starting at 999999 and -99999, in floats) fit its lightmap page on every face,
 // although the +x wall's texture offsets are -200003 and 1200007: qbsp moves them by whole widths and heights of its
 // 96 x 80 texture, and by multiples of 921600 for a texture it cannot find. Offsets inside the bounds are kept, an
-// offset that is not a finite number is left as the map has it, and an ordinary map gains no texinfo.
+// offset that is not a finite number is reset with the parser's repair warning, and an ordinary map gains no texinfo.
 TEST_F(kingpinQbsp, farTextureOffsets)
 {
     const auto [bsp, data] = KingpinCompile("kp_far_texture.map");
@@ -365,10 +365,14 @@ TEST_F(kingpinQbsp, farTextureOffsets)
     KingpinWriteText(
         infinite_map, KingpinRoomMap(KingpinBox({240, 240, 0}, {272, 272, 128}, "kpc/far inf -inf 0 1 1 0 0 0")));
     const auto [infinite_bsp, infinite] = KingpinCompile(infinite_map);
-    const mtexinfo_t *kept = KingpinFaceTexinfo(infinite, {240, 256, 64}, {-1, 0, 0});
-    ASSERT_NE(kept, nullptr);
-    EXPECT_EQ(kept->vecs.at(0, 3), INFINITY);
-    EXPECT_EQ(kept->vecs.at(1, 3), -INFINITY);
+    // an offset that is not finite is an invalid projection: reset, as a NaN one is
+    const mtexinfo_t *reset = KingpinFaceTexinfo(infinite, {240, 256, 64}, {-1, 0, 0});
+    ASSERT_NE(reset, nullptr);
+    EXPECT_EQ(reset->vecs.row(0).xyz(), qvec3f(0, 1, 0));
+    EXPECT_EQ(reset->vecs.row(1).xyz(), qvec3f(0, 0, -1));
+    EXPECT_EQ(reset->vecs.at(0, 3), 0);
+    EXPECT_EQ(reset->vecs.at(1, 3), 0);
+    EXPECT_EQ(KingpinLogCount("repairing invalid texture projection (\"kpc/far\""), 6);
 
     const auto [rooms_bsp, rooms] = KingpinCompile("kp_rooms.map");
     EXPECT_EQ(rooms.texinfo.size(), 27);
