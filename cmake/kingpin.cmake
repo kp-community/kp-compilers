@@ -111,7 +111,9 @@ foreach (kpc_notice ${kpc_embree_notices})
 endforeach()
 
 string(TOLOWER "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}" kpc_system)
-set(kpc_archive "kp-compilers-${GIT_DESCRIBE}-${kpc_system}")
+# a release tag kp-compilers-X.Y.Z gives kp-compilers-X.Y.Z-SYSTEM
+string(REGEX REPLACE "^kp-compilers-" "" kpc_version "${GIT_DESCRIBE}")
+set(kpc_archive "kp-compilers-${kpc_version}-${kpc_system}")
 if (WIN32)
 	set(kpc_archive_file "${kpc_archive}.zip")
 	set(kpc_archive_pack cf "${kpc_archive_file}" --format=zip)
