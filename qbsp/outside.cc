@@ -21,6 +21,7 @@
 
 #include <qbsp/outside.hh>
 #include <qbsp/brush.hh>
+#include <qbsp/kpc_qbsp.hh>
 #include <qbsp/map.hh>
 #include <qbsp/portals.hh>
 #include <qbsp/prtfile.hh>
@@ -41,7 +42,8 @@ static bool LeafSealsMap(const node_t *node)
     auto *leafdata = node->get_leafdata();
     Q_assert(leafdata);
 
-    return leafdata->contents.seals_map();
+    // Kingpin: detail solid seals too while -detailseal is on; seals_map() for every other game
+    return kingpin::seals_map(leafdata->contents);
 }
 
 static bool LeafSealsForDetailFill(const node_t *node)
@@ -498,7 +500,7 @@ static void OutLeafsToSolid_R(node_t *node, settings::filltype_t filltype, outle
     }
 
     // Don't fill sky, or count solids as outleafs
-    if (leafdata->contents.seals_map()) {
+    if (LeafSealsMap(node)) {
         return;
     }
 

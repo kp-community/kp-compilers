@@ -25,3 +25,12 @@
 // kpc-bsp: qbsp with Kingpin's target, Kingpin's -onlyents and the IBSP limit warnings. The main and the tests call it
 // with the mapper's arguments (no program name); Kingpin's default arguments go before them.
 int kpc_qbsp_main(const std::vector<std::string> &args);
+
+struct contentflags_t;
+
+namespace kingpin
+{
+// Whether a leaf of these contents stops the outside fill (FillOutside): contents.seals_map(), and while kpc-bsp
+// compiles with -detailseal (its default) also detail solid brushes, as observed from the original tools' output.
+bool seals_map(const contentflags_t &contents);
+} // namespace kingpin

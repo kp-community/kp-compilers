@@ -148,6 +148,18 @@ static void update_entity_lump(bool ibsp, bool qbsp)
     logging::print("Wrote {}\n", bsp);
 }
 
+// -detailseal of the compile in progress; kpc_qbsp_main sets it after InitQBSP
+static bool detail_seal = false;
+
+namespace kingpin
+{
+bool seals_map(const contentflags_t &contents)
+{
+    return contents.seals_map() ||
+           (detail_seal && qbsp_options.target_game == &gamedef_kingpin && contents.is_detail_solid());
+}
+} // namespace kingpin
+
 int kpc_qbsp_main(const std::vector<std::string> &args)
 {
     // Kingpin's format switches, registered into upstream's settings on the first run; InitQBSP resets them
@@ -157,6 +169,11 @@ int kpc_qbsp_main(const std::vector<std::string> &args)
         "stop instead of writing QBSP when the map goes past Kingpin 1.21's limits; the same as -noallowupgrade"};
     static settings::setting_bool qbsp{
         &qbsp_options, "qbsp", false, &kingpin_format, "write QBSP even when the map fits Kingpin 1.21's limits"};
+    // Kingpin's map rules, registered and reset as the format switches are
+    static const settings::setting_group kingpin_rules{"Kingpin map rules", 3, settings::expected_source::commandline};
+    static settings::setting_bool detailseal{&qbsp_options, "detailseal", true, &kingpin_rules,
+        "detail solid brushes seal the map against leaks, as the original compiler does; they still split nothing for "
+        "vis"};
 
     std::vector<std::string> all = kingpin::default_args("kpc-bsp");
     all.insert(all.begin(), "kpc-bsp");
@@ -170,6 +187,7 @@ int kpc_qbsp_main(const std::vector<std::string> &args)
     // the game-dependent settings InitQBSP made are Quake II's, which Kingpin shares
     qbsp_options.target_version = &bspver_kp;
     qbsp_options.target_game = &gamedef_kingpin;
+    detail_seal = detailseal.value();
     // IBSP while the map is open to Kingpin 1.21, else QBSP (WriteBSPFile decides) or, with -ibsp, a stop
     if (ibsp.value() && qbsp.value()) {
         FError("-ibsp and -qbsp ask for different formats");
