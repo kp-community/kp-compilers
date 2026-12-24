@@ -569,9 +569,6 @@ TEST_F(kingpinQbsp, regionBrushesSolid)
     EXPECT_NE(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {520, 256, 128}, {0, 0, -1}), nullptr);
 }
 
-// Kingpin's T-junctions are fixed without splitting faces into triangles, and no face has more than 20 edges, as
-// observed from the original tools' output
-
 // whether face is drawn warped (SURF_WARP)
 static bool warped(const mbsp_t &bsp, const mface_t &face)
 {
@@ -590,6 +587,8 @@ static std::vector<const mface_t *> water_top(const mbsp_t &bsp)
     return faces;
 }
 
+// Kingpin's T-junctions are fixed without splitting faces into triangles, and no face has more than 20 edges, as
+// observed from the original tools' output
 TEST_F(kingpinQbsp, tjunctionsWithoutTriangles)
 {
     const mbsp_t data = KingpinCompile("kp_tjunc.map").data;
@@ -610,9 +609,9 @@ TEST_F(kingpinQbsp, tjunctionsWithoutTriangles)
     EXPECT_GT(triangles, 0);
 }
 
+// the 20-edge cap cuts kp_tjunc.map's water top into two or more faces
 TEST_F(kingpinQbsp, warpFaceEdgesCapped)
 {
-    // with the cap the water's top is cut into two or more faces
     const mbsp_t data = KingpinCompile("kp_tjunc.map").data;
     EXPECT_GE(water_top(data).size(), 2);
 
