@@ -1,16 +1,14 @@
 # kpc: Community Kingpin's map compilers
 
-`kpc-bsp`, `kpc-vis` and `kpc-light` compile maps for Kingpin: Life of Crime into Kingpin's IBSP (Quake II BSP version
-38), or into QBSP after a notice when a map goes past Kingpin 1.21's limits (`-ibsp` stops instead; a QBSP map needs
-an engine that loads QBSP). They are based on ericw-tools (https://github.com/ericwa/ericw-tools), whose README follows.
-The Kingpin defaults and options: `CONTRIBUTING.md`.
+`kpc-bsp`, `kpc-vis` and `kpc-light` compile Kingpin: Life of Crime maps into IBSP (Quake II BSP 38), or into QBSP
+past Kingpin 1.21's limits. They are based on ericw-tools (https://github.com/ericwa/ericw-tools), whose README follows.
 
 Source: GPL v2 or later (`COPYING`). The released programs are GPL v3 or later (`gpl_v3.txt`): each links oneTBB,
 and `kpc-light` also Embree (both Apache 2.0). 64-bit only. Release source and system needs: `THIRD-PARTY-NOTICES.md`.
 
 Building: `tools/kpc-build.sh PRESET` (Linux) or `tools/kpc-build.ps1 PRESET` (Windows, MSVC x64 environment), with the
 presets in `CMakePresets.json`; or set `KPC_DEPS` and run `cmake --preset PRESET`. Embree 4.4.0 and oneTBB 2021.11.0 are
-pinned in `cmake/kpc_pins.cmake`. More: `CONTRIBUTING.md`, `THIRD-PARTY-NOTICES.md`.
+pinned in `cmake/kpc_pins.cmake`. More: `CONTRIBUTING.md` (Kingpin's defaults and options), `THIRD-PARTY-NOTICES.md`.
 
 ## ericw-tools
  - Website:         http://ericwa.github.io/ericw-tools
