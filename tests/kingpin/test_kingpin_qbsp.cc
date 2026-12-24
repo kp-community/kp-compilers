@@ -568,3 +568,62 @@ TEST_F(kingpinQbsp, regionBrushesSolid)
     EXPECT_NE(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {912, 128, 0}, {0, 0, 1}), nullptr);
     EXPECT_NE(BSP_FindFaceAtPoint(&data, &data.dmodels[0], {520, 256, 128}, {0, 0, -1}), nullptr);
 }
+
+// Kingpin's T-junctions are fixed without splitting faces into triangles, and no face has more than 20 edges, as
+// observed from the original tools' output
+
+// whether face is drawn warped (SURF_WARP)
+static bool warped(const mbsp_t &bsp, const mface_t &face)
+{
+    return Face_Texinfo(&bsp, &face)->flags.native_q2 & Q2_SURF_WARP;
+}
+
+// the faces of kp_tjunc.map facing up on the plane of the water's top, z = 0
+static std::vector<const mface_t *> water_top(const mbsp_t &bsp)
+{
+    std::vector<const mface_t *> faces;
+    for (const mface_t &face : bsp.dfaces) {
+        if (warped(bsp, face) && Face_Plane(&bsp, &face) == qplane3f{{0, 0, 1}, 0}) {
+            faces.push_back(&face);
+        }
+    }
+    return faces;
+}
+
+TEST_F(kingpinQbsp, tjunctionsWithoutTriangles)
+{
+    const mbsp_t data = KingpinCompile("kp_tjunc.map").data;
+
+    for (const mface_t &face : data.dfaces) {
+        EXPECT_LE(face.numedges, 20) << Face_Centroid(&data, &face);
+        if (!warped(data, face)) {
+            EXPECT_NE(face.numedges, 3) << Face_Centroid(&data, &face);
+        }
+    }
+
+    // the mapper's options win: upstream's T-junction fix splits faces of the map into triangles
+    const mbsp_t mwt = KingpinCompile("kp_tjunc.map", {"-tjunc", "mwt", "-maxedges", "0"}).data;
+    size_t triangles = 0;
+    for (const mface_t &face : mwt.dfaces) {
+        triangles += face.numedges == 3 && !warped(mwt, face);
+    }
+    EXPECT_GT(triangles, 0);
+}
+
+TEST_F(kingpinQbsp, warpFaceEdgesCapped)
+{
+    const mbsp_t data = KingpinCompile("kp_tjunc.map").data;
+
+    for (const mface_t &face : data.dfaces) {
+        if (warped(data, face)) {
+            EXPECT_LE(face.numedges, 20) << Face_Centroid(&data, &face);
+        }
+    }
+    EXPECT_GE(water_top(data).size(), 3);
+
+    // without the cap the water's top is one face holding the vertices of the slabs around the pool
+    const mbsp_t uncapped = KingpinCompile("kp_tjunc.map", {"-maxedges", "0"}).data;
+    const std::vector<const mface_t *> top = water_top(uncapped);
+    ASSERT_EQ(top.size(), 1);
+    EXPECT_GT(top[0]->numedges, 40);
+}

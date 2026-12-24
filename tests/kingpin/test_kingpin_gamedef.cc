@@ -181,19 +181,23 @@ TEST_F(kingpinFormat, targetIsKingpin)
 
 TEST_F(kingpinFormat, defaultArguments)
 {
-    EXPECT_EQ(
-        kingpin::default_args("kpc-bsp"), (std::vector<std::string>{"-q2bsp", "-basedir", "main", "-includeskip"}));
+    EXPECT_EQ(kingpin::default_args("kpc-bsp"), (std::vector<std::string>{"-q2bsp", "-basedir", "main", "-includeskip",
+                                                    "-tjunc", "rotate", "-maxedges", "20"}));
     EXPECT_EQ(kingpin::default_args("kpc-vis"), (std::vector<std::string>{"-basedir", "main"}));
     EXPECT_EQ(kingpin::default_args("kpc-light"), (std::vector<std::string>{"-basedir", "main"}));
 
     KingpinCompile("kp_trans.map");
     EXPECT_EQ(qbsp_options.basedir.value(), "main");
     EXPECT_TRUE(qbsp_options.includeskip.value());
+    EXPECT_EQ(qbsp_options.tjunc.value(), settings::tjunclevel_t::ROTATE);
+    EXPECT_EQ(qbsp_options.maxedges.value(), 20);
 
     // a later argument overrides a default one
-    KingpinCompile("kp_trans.map", {"-includeskip", "0", "-basedir", "elsewhere"});
+    KingpinCompile("kp_trans.map", {"-includeskip", "0", "-basedir", "elsewhere", "-tjunc", "mwt", "-maxedges", "0"});
     EXPECT_FALSE(qbsp_options.includeskip.value());
     EXPECT_EQ(qbsp_options.basedir.value(), "elsewhere");
+    EXPECT_EQ(qbsp_options.tjunc.value(), settings::tjunclevel_t::MWT);
+    EXPECT_EQ(qbsp_options.maxedges.value(), 0);
 }
 
 TEST_F(kingpinFormat, otherTargetsRefused)
