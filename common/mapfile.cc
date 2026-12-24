@@ -26,7 +26,7 @@ std::ostream &operator<<(std::ostream &os, const texdef_valve_t &v)
 
     for (int row = 0; row < 2; ++row) {
         for (int col = 0; col < 4; ++col) {
-            if (std::isnan(vecs.row(row)[col])) {
+            if (!std::isfinite(vecs.row(row)[col])) {
                 return false;
             }
         }
