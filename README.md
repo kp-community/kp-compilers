@@ -1,7 +1,9 @@
 # kpc: Community Kingpin's map compilers
 
 `kpc-bsp`, `kpc-vis` and `kpc-light` compile maps for Kingpin: Life of Crime into Kingpin's IBSP (Quake II BSP version
-38). They are based on ericw-tools (https://github.com/ericwa/ericw-tools), whose README follows.
+38), or into QBSP after a notice when a map goes past Kingpin 1.21's limits (`-ibsp` stops instead; a QBSP map needs
+an engine that loads QBSP). They are based on ericw-tools (https://github.com/ericwa/ericw-tools), whose README follows.
+The Kingpin defaults and options: `CONTRIBUTING.md`.
 
 Source: GPL v2 or later (`COPYING`). The released programs are GPL v3 or later (`gpl_v3.txt`): each links oneTBB,
 and `kpc-light` also Embree (both Apache 2.0). 64-bit only. Release source and system needs: `THIRD-PARTY-NOTICES.md`.

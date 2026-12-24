@@ -32,17 +32,18 @@ In a release archive these texts are beside the programs: `LICENSE-fmt.txt`, `LI
 
 ## Source of a release, and what it needs
 
-Source of a release: `https://github.com/kp-community/kp-compilers`, at the commit named in the version that each
-program prints and that the archive's name carries (`git describe`; the part after `-g` is the commit), with its
-submodules (`git clone --recursive`). Embree and oneTBB are used unchanged from the releases pinned in
-`cmake/kpc_pins.cmake` (source: `https://github.com/RenderKit/embree`, `https://github.com/uxlfoundation/oneTBB`,
-tags `v4.4.0`, `v2021.11.0`; the Linux archive's oneTBB libraries are those inside Embree's release).
+Source of a release: `https://github.com/kp-community/kp-compilers`, at the version that each program prints and that
+the archive's name carries (`git describe`: a release is the tag `kp-compilers-X.Y.Z`; in any other build the part
+after `-g` is the commit), with its submodules (`git clone --recursive`). Embree and oneTBB are used unchanged from
+the releases pinned in `cmake/kpc_pins.cmake` (source: `https://github.com/RenderKit/embree`,
+`https://github.com/uxlfoundation/oneTBB`, tags `v4.4.0`, `v2021.11.0`; the Linux archive's oneTBB libraries are those
+inside Embree's release).
 
 Windows: needs the Microsoft Visual C++ Redistributable for Visual Studio 2015-2022, x64, version 14.44 or later
 (`https://aka.ms/vs/17/release/vc_redist.x64.exe`).
 
-Linux: x86-64 with glibc 2.43 or later for `kpc-light`, 2.38 or later for `kpc-bsp` and `kpc-vis` (Ubuntu 26.04).
-The programs do not start on Ubuntu 24.04, Debian 12 or Debian 13.
+Linux: x86-64 with glibc 2.38 or later and the C++ library of GCC 13.2 or later (`GLIBCXX_3.4.32`), as in Ubuntu
+24.04 and Debian 13. The programs do not start on Ubuntu 22.04 or Debian 12.
 
 ## Used only by the tests
 
