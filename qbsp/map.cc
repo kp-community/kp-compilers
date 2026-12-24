@@ -2272,8 +2272,8 @@ void ProcessMapBrushes()
             }
 
             // engines start a face's texture bounds at 999999 and -99999, so a side whose texture coordinates pass one
-            // of them is moved back by whole texture sizes (the texture wraps, so it looks the same); a size that is
-            // not known moves it by multiples of 921600, a multiple of 96, 240, 640, 800 and every power of two to 4096
+            // of them is moved back by whole texture sizes (it wraps, so it looks the same), or by multiples of 921600
+            // when the size is unknown: a texture whose size does not divide 921600 slides (96, 240, 640, 800, 4096 do)
             for (auto &brush : entity.mapbrushes) {
                 for (auto &f : brush.faces) {
                     maptexinfo_t texInfoNew = f.get_texinfo();
