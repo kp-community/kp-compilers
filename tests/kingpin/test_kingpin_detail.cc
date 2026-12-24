@@ -22,6 +22,7 @@
 
 #include "kingpin_test.hh"
 
+#include <qbsp/qbsp.hh>
 #include <common/bsputils.hh>
 #include <common/prtfile.hh>
 
@@ -88,7 +89,20 @@ TEST_F(kingpinDetail, sealedByDetail)
     EXPECT_EQ(KingpinLogCount("Reached occupant"), 1);
 }
 
-// the light inside the detail pillar is ignored, as one inside a structural brush is: it starts no fill
+// after a Kingpin compile with -detailseal on, upstream's Quake II compile of the same map keeps upstream's rule:
+// detail brushes do not seal, and the map leaks through the +x wall
+TEST_F(kingpinDetail, otherGamesUnchanged)
+{
+    EXPECT_EQ(seal_state(KingpinCompile("kp_detail_seal.map").bsp), "sealed");
+
+    const fs::path q2 = KingpinTestDir() / "q2.bsp";
+    InitQBSP({"", "-noverbose", "-q2bsp", "-path", KingpinMapsDir().string(),
+        (KingpinMapsDir() / "kp_detail_seal.map").string(), q2.string()});
+    ProcessFile();
+    EXPECT_EQ(seal_state(q2), "leaked");
+}
+
+// the light inside the detail pillar is ignored, as one inside a structural brush is
 TEST_F(kingpinDetail, entityInsideDetail)
 {
     const auto [bsp, data] = KingpinCompile("kp_detail_seal.map");
