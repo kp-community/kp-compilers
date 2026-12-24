@@ -99,9 +99,10 @@ CMake presets (`CMakePresets.json`): `win64-release`, `win64-dev` (Windows x64, 
 ## Release archive
 
 `cmake --build --preset PRESET --target kpc-archive` (after a build) installs the release into
-`build/PRESET/kp-compilers-VERSION-SYSTEM/` (VERSION from `git describe` with a leading `kp-compilers-` taken off,
-SYSTEM `windows-amd64` or `linux-x86_64`) and packs that folder beside it as a `.zip` on Windows, a `.tar.gz` on Linux.
-CI keeps each as the run's artifact. One flat folder:
+`build/PRESET/kp-compilers-VERSION-SYSTEM/` (VERSION from `git describe` with a leading `kp-compilers-` taken off, or
+in CI, when `git describe` finds no tag, `GITHUB_REF_NAME`, the branch's name for a push; SYSTEM `windows-amd64` or
+`linux-x86_64`) and packs that folder beside it as a `.zip` on Windows, a `.tar.gz` on Linux. CI keeps each as the
+run's artifact. One flat folder:
 
 - `kpc-bsp`, `kpc-vis`, `kpc-light`, and the libraries they load: oneTBB's (`tbb12.dll`, `tbbmalloc.dll` on Windows;
   `libtbb.so.12`, `libtbbmalloc.so.2` on Linux) and Embree's (`embree4.dll`; `libembree4.so.4`). The Linux programs
@@ -119,7 +120,7 @@ with other copies of those libraries, configuring succeeds but `kpc-archive` sto
 A release is published from a commit in the public repository with an annotated tag `kp-compilers-X.Y.Z` (`git
 describe` reads only annotated tags), so the archive is `kp-compilers-X.Y.Z-SYSTEM` and the programs print
 `kp-compilers-X.Y.Z` as their version. A published release is the artifact of the CI run that the tag's push started
-(a run of the same commit from before the tag names the archive and the programs after the commit instead), and CI
-checks that a tag's archives carry the tag's name; local archives are for checking only (the programs carry the source
-paths of the build that made them). CI builds the Linux archive on Ubuntu 24.04, so that it runs there and on later
-systems (`THIRD-PARTY-NOTICES.md` names what it needs).
+(a branch's run prints `main` before the repository's first tag and `kp-compilers-X.Y.Z-N-gHASH` N commits after a
+tag, and names its archive as above), and CI checks that a tag's archives carry the tag's name; local archives are
+for checking only (the programs carry the source paths of the build that made them). CI builds the Linux archive on
+Ubuntu 24.04, so that it runs there and on later systems (`THIRD-PARTY-NOTICES.md` names what it needs).
