@@ -43,9 +43,15 @@ if [ "$filter" = none ]; then
     exit 0
 fi
 if [ "$preset" = linux-asan ]; then
-    # leaks are not checked, as upstream's build script
+    # leaks are not checked, as upstream's build script; UndefinedBehaviorSanitizer stops at the first report, except
+    # one check in each of three of upstream's files, for what the tests reach there: the virtual call in
+    # setting_vec3's constructor, mapface_t's uninitialised bool copied while a brush face is parsed, and the memcpy
+    # of empty vectors in CreateGeometry
+    supp="$(pwd)/build/$preset/ubsan.supp"
+    printf '%s\n' 'vptr:common/settings.cc' 'bool:include/qbsp/map.hh' \
+        'nonnull-attribute:light/trace_embree.cc' > "$supp"
     ASAN_OPTIONS=detect_leaks=0
-    UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+    UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$supp
     export ASAN_OPTIONS UBSAN_OPTIONS
 fi
 cd "build/$preset"
