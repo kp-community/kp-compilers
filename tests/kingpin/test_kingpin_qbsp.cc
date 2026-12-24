@@ -314,8 +314,8 @@ TEST_F(kingpinQbsp, subdivision240)
 
 // the engine's surface extents (bounds starting at 999999 and -99999, in floats) fit its lightmap page on every face,
 // although the +x wall's texture offsets are -200003 and 1200007: qbsp moves them by whole widths and heights of its
-// 96 x 80 texture, and by multiples of 921600 for a texture it cannot find. Offsets past 32768 but inside the bounds
-// are kept, an offset that is not a finite number is left as the map has it, and an ordinary map gains no texinfo.
+// 96 x 80 texture, and by multiples of 921600 for a texture it cannot find. Offsets inside the bounds are kept, an
+// offset that is not a finite number is left as the map has it, and an ordinary map gains no texinfo.
 TEST_F(kingpinQbsp, farTextureOffsets)
 {
     const auto [bsp, data] = KingpinCompile("kp_far_texture.map");
@@ -338,15 +338,13 @@ TEST_F(kingpinQbsp, farTextureOffsets)
         EXPECT_TRUE(fits_page(luxels[0], luxels[1])) << luxels[0] << " x " << luxels[1] << " luxels";
     }
 
-    // the width goes with s, the height with t
+    // the width goes with s, the height with t: -200003 + 2083 x 96 and 1200007 - 14998 x 80
     const mtexinfo_t *far_wall = KingpinFaceTexinfo(data, {256, 128, 128}, {-1, 0, 0});
     ASSERT_NE(far_wall, nullptr);
     EXPECT_EQ(far_wall->vecs.row(0).xyz(), qvec3f(0, 1, 0));
     EXPECT_EQ(far_wall->vecs.row(1).xyz(), qvec3f(0, 0, -1));
-    EXPECT_NE(far_wall->vecs.at(0, 3), -200003);
-    EXPECT_NE(far_wall->vecs.at(1, 3), 1200007);
-    EXPECT_EQ(std::fmod(far_wall->vecs.at(0, 3) + 200003, 96), 0);
-    EXPECT_EQ(std::fmod(far_wall->vecs.at(1, 3) - 1200007, 80), 0);
+    EXPECT_EQ(far_wall->vecs.at(0, 3), -35);
+    EXPECT_EQ(far_wall->vecs.at(1, 3), 167);
 
     const mtexinfo_t *ceiling = KingpinFaceTexinfo(data, {128, 128, 256}, {0, 0, -1});
     ASSERT_NE(ceiling, nullptr);
@@ -359,10 +357,9 @@ TEST_F(kingpinQbsp, farTextureOffsets)
     const auto [missing_bsp, missing] = KingpinCompile(missing_map);
     const mtexinfo_t *unknown = KingpinFaceTexinfo(missing, {240, 256, 64}, {-1, 0, 0});
     ASSERT_NE(unknown, nullptr);
-    EXPECT_NE(unknown->vecs.at(0, 3), -300001);
-    EXPECT_NE(unknown->vecs.at(1, 3), 1300003);
-    EXPECT_EQ(std::fmod(unknown->vecs.at(0, 3) + 300001, 921600), 0);
-    EXPECT_EQ(std::fmod(unknown->vecs.at(1, 3) - 1300003, 921600), 0);
+    // -300001 + 921600 and 1300003 - 921600
+    EXPECT_EQ(unknown->vecs.at(0, 3), 621599);
+    EXPECT_EQ(unknown->vecs.at(1, 3), 378403);
 
     const fs::path infinite_map = KingpinTestDir() / "far_infinite.map";
     KingpinWriteText(
