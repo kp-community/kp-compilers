@@ -70,10 +70,10 @@ one with no effect in `kpc-light` is reported once. Light and worldspawn keys ar
 as `_FADE`) is ignored with a warning. After `kpc-bsp -onlyents`, run `kpc-light -onlyents` to put the switchable
 lights' styles back into the entity lump.
 
-A map that goes past Kingpin 1.21's limits is written as QBSP after a notice; `-ibsp` stops instead, and
-`kpc-bsp -qbsp` writes QBSP even when the map fits. `kpc-vis` and `kpc-light` decide after writing the `.bsp` (the
-visibility and the entity text grow), and the notice is appended to their log: with `-ibsp` they leave the finished
-IBSP file (from `kpc-light`, fully lit) and exit with 1.
+A map that goes past Kingpin 1.21's limits is written as QBSP after a notice (a QBSP map needs an engine that loads
+QBSP); `-ibsp` stops instead, and `kpc-bsp -qbsp` writes QBSP even when the map fits. `kpc-vis` and `kpc-light` decide
+after writing the `.bsp` (the visibility and the entity text grow), and the notice is appended to their log: with
+`-ibsp` they leave the finished IBSP file (from `kpc-light`, fully lit) and exit with 1.
 
 ## Building and testing
 
