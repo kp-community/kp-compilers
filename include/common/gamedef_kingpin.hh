@@ -81,7 +81,8 @@ namespace kingpin
 // While it is set, LoadBSPFile reads an IBSP or QBSP 38 file as Kingpin's and refuses any other format.
 void set_default_game(bool kingpin);
 // The arguments the kpc programs put before the mapper's (a later argument overrides them): "-q2bsp -basedir <base>
-// -includeskip" for kpc-bsp, "-basedir <base>" for kpc-vis and kpc-light; <base> is gamedef_kingpin.default_base_dir.
+// -includeskip -tjunc rotate -maxedges 20" for kpc-bsp, "-basedir <base>" for kpc-vis and kpc-light; <base> is
+// gamedef_kingpin.default_base_dir.
 std::vector<std::string> default_args(std::string_view program);
 // LoadBSPFile while Kingpin is the default game: bspver_q2 -> bspver_kp, bspver_qbism -> bspver_kp_qbsp, else refused.
 const bspversion_t *read_version(const bspversion_t *version);

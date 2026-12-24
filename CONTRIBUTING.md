@@ -41,9 +41,13 @@ Test maps and test textures are the project's own, each written for the rule it 
 
 ## Default arguments of the kpc programs
 
-The kpc programs put default arguments before the mapper's: `-q2bsp -basedir main -includeskip` for `kpc-bsp`,
-`-basedir main` for `kpc-vis` and `kpc-light`. A later argument overrides them (for example `-basedir` or
-`-includeskip 0`). The settings summary each program prints lists them as given.
+The kpc programs put default arguments before the mapper's:
+`-q2bsp -basedir main -includeskip -tjunc rotate -maxedges 20` for `kpc-bsp`, `-basedir main` for `kpc-vis` and
+`kpc-light`. A later argument overrides them (for example `-basedir` or `-includeskip 0`). The settings summary each
+program prints lists them as given. `kpc-bsp` fixes T-junctions by choosing where each face's vertex list starts rather
+than by splitting faces into triangles, and writes no face of more than 20 edges, as the original compiler does (the
+engine refuses a warped face of more than 60 edges). `-tjunc mwt -maxedges 0` gives upstream's behaviour. With
+`-tjunc none` (or `-notjunc`) also give `-maxedges 0`; a cap above 60, or 0, can write a warped face the engine refuses.
 
 `kpc-bsp -onlyents` compiles the map into a folder beside the `.bsp` (`NAME-onlyents`, which must not exist) and
 replaces only the entity lump of the `.bsp`, keeping the other 18 lumps as they are. A map whose brush entities were
