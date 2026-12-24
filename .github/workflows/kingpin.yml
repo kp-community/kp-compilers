@@ -40,17 +40,22 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44 -no_logo'
           ./tools/kpc-build.ps1 win64-release
           cmake --build --preset win64-release --target kpc-archive
+      - name: Check that a tag's archive carries the tag's name
+        if: startsWith(github.ref, 'refs/tags/kp-compilers-')
+        shell: pwsh
+        run: if (-not (Test-Path "build/win64-release/${env:GITHUB_REF_NAME}-windows-amd64.zip")) { throw "the archive is not named for the tag" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kp-compilers-windows-amd64
           path: build/win64-release/kp-compilers-*.zip
           if-no-files-found: error
 
+  # Ubuntu 24.04, so that the release archive's programs need glibc 2.39 at most
   linux:
     name: Linux (linux-clang)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    container: ubuntu:26.04
+    container: ubuntu:24.04
     env:
       KPC_DEPS: /opt/kpc-deps
     steps:
@@ -76,6 +81,9 @@ jobs:
         run: tools/kpc-build.sh linux-clang
       - name: Pack the release archive
         run: cmake --build --preset linux-clang --target kpc-archive
+      - name: Check that a tag's archive carries the tag's name
+        if: startsWith(github.ref, 'refs/tags/kp-compilers-')
+        run: test -f "build/linux-clang/${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kp-compilers-linux-x86_64
