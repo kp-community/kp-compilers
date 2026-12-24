@@ -53,6 +53,10 @@ engine refuses a warped face of more than 60 edges). `-tjunc mwt -maxedges 0` gi
 replaces only the entity lump of the `.bsp`, keeping the other 18 lumps as they are. A map whose brush entities were
 added, removed or moved is refused with a message to compile it without `-onlyents`. BSPX lumps after the 19 are kept.
 
+`kpc-bsp` lets detail solid brushes seal the map against leaks as structural brushes do, as the original compiler
+does (`-detailseal`, on by default; `-detailseal 0` turns it off). Detail brushes still split nothing for vis, and a
+space closed off only by them with no entity inside is filled.
+
 `kpc-light` sets Kingpin's lighting defaults: 2 x 2 supersampling (`-noextra` turns it off), 8 bounces (`-bounce N`),
 bounced light coloured by the textures, gentle dirt in corners (`-dirt 0` turns it off), surface lights in their
 texture's colour, Phong smoothing on faces tagged with a value and no LIGHT flag (`-nocurve` turns it off), and light
