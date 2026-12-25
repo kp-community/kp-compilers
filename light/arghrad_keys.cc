@@ -494,6 +494,8 @@ void light_worldspawn(const mbsp_t *bsp)
     cast_sun(
         world, {"_sun2", "_sun2_target"}, light_options.sun2vec, {"_sun2_angle", "_sun2_vector"}, light_options.sun2);
 
+    // before light_defaults, which reads the sky colour this settles; an all-zero _sun_ambient is no level
+    const std::optional<float> sky = sky_value(world, level && *level != qvec3f{});
     light_defaults(bsp);
 
     // the third and fourth suns join upstream's list of suns, which it lights as it lights its own, after
@@ -515,8 +517,7 @@ void light_worldspawn(const mbsp_t *bsp)
         add_sun(aim(world, target, {}), strength);
         check_sun(bsp);
     }
-    // an all-zero _sun_ambient is no level
-    sky_pieces(bsp, level, sky_value(world, level && *level != qvec3f{}));
+    sky_pieces(bsp, level, sky);
 }
 
 static void warn_light(const light_t &light, const std::string &key, const std::string &value)
