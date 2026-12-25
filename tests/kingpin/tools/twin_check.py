@@ -7,14 +7,16 @@ test of that (tests/loaders/formats/bsp.py, lossless):
 a Python with the packages of the engine's tests/requirements.txt). Every NAME.bsp present in both --ibsp and --qbsp
 is one pair: bspread reads both, the --ibsp file as IBSP and the --qbsp file as QBSP, and lossless() finds nothing
 between them (the seven widened lumps hold the same values, and the QBSP file narrowed back builds the IBSP file byte
-for byte). A BSPX directory after the lumps holds file offsets, which differ between the layouts: the two files' BSPX
-lumps must be the same by name and content, and lossless() is given each file up to the end of its lumps. A NAME.bsp
-in only one of the folders is a failed pair.
+for byte). A BSPX directory after the lumps holds file offsets, which differ between the layouts: lossless() is given
+each file up to the end of its lumps, the two files' BSPX lumps must be the same by name and content, and the bytes
+after the lumps must be equal, each BSPX entry's offset taken from their start (bspread must read every entry). A
+NAME.bsp in only one of the folders is a failed pair.
 
 Prints one row per pair and the problems under it; exit 1 when a pair fails, 2 when the check cannot run.
 """
 import argparse
 import os
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +28,22 @@ SHOWN = 8   # problems printed for each pair
 def stop(message):
     print(f"twin_check: {message}", file=sys.stderr)
     sys.exit(2)
+
+
+def tail(bsp, data, end):
+    """the bytes from end, where the lumps end, with each BSPX entry's offset made relative to end; None when bspread
+    leaves an entry of the directory out (one outside the file, or a repeated name)"""
+    out = bytearray(data[end:])
+    at = end + (-end & 3)
+    if bsp.bspx_damaged or data[at:at + 4] != b"BSPX":
+        return bytes(out)
+    count = struct.unpack_from("<i", data, at + 4)[0]
+    if count != len(bsp.bspx):
+        return None
+    for i in range(count):
+        field = at + 8 + i * bspread.BSPX_ENTRY.size + 24
+        struct.pack_into("<i", out, field - end, struct.unpack_from("<i", data, field)[0] - end)
+    return bytes(out)
 
 
 def main():
@@ -61,7 +79,7 @@ def main():
             p.append(f"{name}.bsp is only in {args.ibsp if name in ibsp else args.qbsp}")
             rows.append((name, "FAIL"))
             continue
-        files, bspx = {}, {}
+        files, bspx, tails = {}, {}, {}
         # bspread first: lossless() is given only two maps it reads, of the right layouts
         for layout, folder in (("IBSP", args.ibsp), ("QBSP", args.qbsp)):
             path = os.path.join(folder, name + ".bsp")
@@ -77,9 +95,15 @@ def main():
             bspx[layout] = bsp.bspx
             end = max([bspread.HEADER.size] + [offset + length for offset, length in bsp.lumps.values()])
             with open(path, "rb") as f:
-                files[layout] = f.read()[:end]
-        if not p and bspx["IBSP"] != bspx["QBSP"]:
-            p.append(f"the BSPX lumps differ: {sorted(bspx['IBSP'])} and {sorted(bspx['QBSP'])}")
+                data = f.read()
+            files[layout], tails[layout] = data[:end], tail(bsp, data, end)
+            if tails[layout] is None:
+                p.append(f"{path}: an entry of its BSPX directory lies outside the file or repeats a name")
+        if not p:
+            names = sorted(bspx["IBSP"].keys() | bspx["QBSP"].keys())
+            p += [f"the BSPX lump {n} differs" for n in names if bspx["IBSP"].get(n) != bspx["QBSP"].get(n)]
+        if not p and tails["IBSP"] != tails["QBSP"]:
+            p.append(f"the bytes after the lumps differ ({len(tails['IBSP'])} and {len(tails['QBSP'])} bytes)")
         if not p:
             p += lossless(files["IBSP"], files["QBSP"])
         rows.append((name, "ok" if not p else "FAIL"))
