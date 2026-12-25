@@ -612,9 +612,16 @@ TEST_F(kingpinLightKeys, sunSurfaceTable)
     // one number beside a sun key: that value in place of the face's; _sky_surface the same
     const mbsp_t at50_bsp = lit("at50", room(room_light, light + kv("_sun_surface", "50"), {}, true)).data;
     const auto at50 = face_luxels(at50_bsp);
-    EXPECT_EQ(
-        1, KingpinLogCount("worldspawn \"_sun_surface\" \"50\": the lit sky faces light at 50 beside the sun keys"));
-    EXPECT_EQ(3, KingpinLogCount("\"_sun_surface\" \"50\": the lit sky faces give no light of their own: no sun key"));
+    // a line each time the sky's light is turned off or given another value, only in a map with a lit sky face (the
+    // off rows' maps whose window is SKY without LIGHT have none)
+    const std::string off = ": the lit sky faces give no light of their own; _sun_surface red green blue lights them";
+    EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sun_light\"" + off));
+    EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sun_angle\"" + off));
+    EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sun_surface\" \"0\"" + off));
+    EXPECT_EQ(2, KingpinLogCount("worldspawn \"_sun_surface\" \"50\" without a sun key" + off));
+    EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sun_ambient\"" + off));
+    EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sun_surface\" \"50\": the lit sky faces light at 50 in place of their "
+                                 "own value, beside \"_sun_light\""));
     EXPECT_NE(at50, plain);
     // the lit sky face's own lightmap, never drawn, keeps the floor of its face's value at the defaults: left out
     EXPECT_EQ(face_luxels(at50_bsp, false), face_luxels(lit("value50", sky_value_map(sky, "50")).data, false));
@@ -631,6 +638,8 @@ TEST_F(kingpinLightKeys, sunSurfaceTable)
         value64, face_luxels(lit("grey64", room(room_light, kv("_sun_surface", "64 64 64"), {}, true), classic).data));
     EXPECT_EQ(value64,
         face_luxels(lit("grey64_up", room(room_light, up + kv("_sun_surface", "64 64 64"), {}, true), classic).data));
+    EXPECT_EQ(2, KingpinLogCount("worldspawn \"_sun_surface\" \"64 64 64\": the lit sky faces light at 64 in place of "
+                                 "their own value"));
 }
 
 // _sun_surface in another form (not one or three numbers from 0 to 1,000,000) is noted, once per run, and ignored
