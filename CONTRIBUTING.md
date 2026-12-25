@@ -159,10 +159,15 @@ would leave a face without its 16-unit lightmap (`-lightmap_scale`, `-lmshift`, 
 `-lightgrid` writes a light grid, read only by an engine that reads it. With it sky faces get no lightmap and bounce no
 light, so a map with sky is lit differently (darker under a large sky).
 
+`kpc-light` also relights a `.bsp` another compiler wrote. A face there whose texture axes lie in, or nearly in, a plane
+at right angles to it (`kpc-bsp` repairs such axes from a `.map`, with a warning) cannot be lit: `kpc-light` names it
+("Bad texture axes on face") and gives it a lightmap of one tone, that of the lit faces beside it (or of the whole map
+when none is lit), so the game does not draw it at full brightness. The log counts such faces.
+
 A map that goes past Kingpin 1.21's limits is written as QBSP after a notice (a QBSP map needs an engine that loads
 QBSP); `-ibsp` stops instead, and `kpc-bsp -qbsp` writes QBSP even when the map fits. `kpc-vis` and `kpc-light` decide
-after writing the `.bsp` (the visibility and the entity text grow), and the notice is appended to their log: with
-`-ibsp` they leave the finished IBSP file (from `kpc-light`, fully lit) and exit with 1.
+after writing the `.bsp` (the visibility, the entity text and the lighting grow), and the notice is appended to their
+log: with `-ibsp` they leave the finished IBSP file (from `kpc-light`, fully lit) and exit with 1.
 
 ## Building and testing
 
