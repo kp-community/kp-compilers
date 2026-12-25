@@ -336,7 +336,7 @@ TEST_F(kingpinLightKeys, sunKeys)
     const auto second = lightmap("sun2", room(room_light, sun2, {}, true));
     EXPECT_EQ(angle, second);
     // upstream's names cast the same sun but are not sun keys: alone they leave the sky's own light on
-    const std::string upstream = kv("sun2", "150") + kv("sun2_color", "1 1 0.5") + kv("sun2_mangle", "0 -90 0");
+    const std::string upstream = kv("sun2", "150") + kv("_sun2_color", "1 1 0.5") + kv("sun2_mangle", "0 -90 0");
     EXPECT_EQ(second, lightmap("upstream", room(room_light, upstream + kv("_sun_light", "0"), {}, true)));
     EXPECT_GT(total(lightmap("upstream_alone", room(room_light, upstream, {}, true))), total(second));
     EXPECT_EQ(second, lightmap("vector2", room(room_light,
@@ -512,10 +512,10 @@ TEST_F(kingpinLightKeys, sun2Target)
     EXPECT_NEAR(double(total(red, 2)), double(total(dark, 2)), total(dark, 2) * 0.02);
 }
 
-// a sun's colour is scaled to unit length: every grey, white included, gives 0.577 of no colour, and a tint its
-// channels in those ratios (observed from the original tools' output); a colour from the command line is taken as
-// given. Direct light from a sun straight down on the floor below the window, in the room with its light at 1; each
-// byte within 1 of the room's own light plus the white sun's light times the law's factor for its channel
+// _sun_color and _sun2_color are scaled to unit length: every grey, white included, gives 0.577 of no colour, and a
+// tint its channels in those ratios (observed from the original tools' output); a colour from the command line is
+// taken as given. Direct light from a sun straight down on the floor below the window, in the room with its light at
+// 1; each byte within 1 of the room's own light plus the white sun's light times the law's factor for its channel
 TEST_F(kingpinLightKeys, sunColourLaw)
 {
     const auto sun = [](const std::string &name, const std::string &keys, const std::vector<std::string> &args = {}) {
@@ -546,6 +546,16 @@ TEST_F(kingpinLightKeys, sunColourLaw)
     }
     EXPECT_EQ(sun("white_first", kv("_sun_light", "100") + kv("_sun_angle", "0 -90")).data,
         sun("command", kv("_sun_light", "100") + kv("_sun_angle", "0 -90"), {"-sunlight_color", "1", "1", "1"}).data);
+
+    // the law is _sun_color's and _sun2_color's: upstream's spelling is linear, and gives way to the key beside it
+    const std::string down = kv("_sun_light", "100") + kv("_sun_angle", "0 -90");
+    const luxels_t white = sun("white_upstream", down);
+    const std::string quarter = "0.25 0.25 0.25";
+    EXPECT_EQ(sun("upstream", down + kv("_sunlight_color", quarter)), scaled(white, qvec3d(0.25, 0.25, 0.25)));
+    const luxels_t law = sun("law", down + kv("_sun_color", quarter));
+    EXPECT_EQ(law, scaled(white, qvec3d(1, 1, 1) / std::sqrt(3.0)));
+    EXPECT_EQ(law.data, sun("both", down + kv("_sunlight_color", quarter) + kv("_sun_color", quarter)).data);
+    EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sunlight_color\" ignored beside \"_sun_color\""));
 }
 
 // the sky window map with every side of its sky at another value, or SKY without LIGHT (value "")
