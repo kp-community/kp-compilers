@@ -22,9 +22,13 @@
 #include "kingpin_test.hh"
 
 #include <light/light.hh>
+#include <qbsp/qbsp.hh>
 #include <common/bsputils.hh>
+#include <common/gamedef_kingpin.hh>
 
 #include <algorithm>
+#include <cmath>
+#include <tuple>
 
 class kingpinLight : public kingpin_test
 {
@@ -288,18 +292,23 @@ TEST_F(kingpinLight, bit25CastsFullShadow)
     EXPECT_NEAR(snow[0], opaque[0], 1);
 }
 
-// a 512 x 512 x 256 room without lights whose ceiling is the given face definition, with the worldspawn keys
-static mbsp_t sky_room(const std::string &name, const std::string &ceiling, const std::string &keys)
+// the map of a 512 x 512 x 256 room without lights whose ceiling is the given face definition, with the worldspawn keys
+static std::string sky_room_text(const std::string &ceiling, const std::string &keys)
 {
     const std::string wall = "kpc/wall 0 0 0 1 1 0 0 0";
-    const std::string text =
-        "{\n\"classname\" \"worldspawn\"\n" + keys +
-        KingpinBox({-16, -16, -16}, {528, 528, 0}, "kpc/floor 0 0 0 1 1 0 0 0") +
-        KingpinBox({-16, -16, 256}, {528, 528, 272}, ceiling) + KingpinBox({-16, 0, 0}, {0, 512, 256}, wall) +
-        KingpinBox({512, 0, 0}, {528, 512, 256}, wall) + KingpinBox({-16, -16, 0}, {528, 0, 256}, wall) +
-        KingpinBox({-16, 512, 0}, {528, 528, 256}, wall) + "}\n" +
-        "{\n\"classname\" \"info_player_start\"\n\"origin\" \"256 256 40\"\n}\n";
-    return KingpinLightText(name, text).data;
+    return "{\n\"classname\" \"worldspawn\"\n" + keys +
+           KingpinBox({-16, -16, -16}, {528, 528, 0}, "kpc/floor 0 0 0 1 1 0 0 0") +
+           KingpinBox({-16, -16, 256}, {528, 528, 272}, ceiling) + KingpinBox({-16, 0, 0}, {0, 512, 256}, wall) +
+           KingpinBox({512, 0, 0}, {528, 512, 256}, wall) + KingpinBox({-16, -16, 0}, {528, 0, 256}, wall) +
+           KingpinBox({-16, 512, 0}, {528, 528, 256}, wall) + "}\n" +
+           "{\n\"classname\" \"info_player_start\"\n\"origin\" \"256 256 40\"\n}\n";
+}
+
+// the room of sky_room_text, compiled and lit with light_args
+static mbsp_t sky_room(const std::string &name, const std::string &ceiling, const std::string &keys,
+    const std::vector<std::string> &light_args = {})
+{
+    return KingpinLightText(name, sky_room_text(ceiling, keys), light_args).data;
 }
 
 // the warning for sun keys with no lit sky face
@@ -336,27 +345,352 @@ static std::string replaced_all(std::string text, const std::string &from, const
     return text;
 }
 
-TEST_F(kingpinLight, sunAmbientNeedsLitSky)
+// kp_light_sky.map without its sun keys, with the worldspawn keys and the extra entities added; without its light when
+// light is false
+static std::string sky_window_map(const std::string &keys, bool light = true, const std::string &entities = {})
 {
     const std::vector<uint8_t> file = KingpinReadFile(KingpinMapsDir() / "kp_light_sky.map");
-    const std::string map(file.begin(), file.end());
-    const std::string sun_angle = "\"_sun_angle\" \"0 -60\"";
+    std::string map(file.begin(), file.end());
+    std::erase(map, '\r');
+    map = replaced_all(replaced_all(map, "\"_sun_light\" \"150\"\n", {}), "\"_sun_angle\" \"0 -60\"\n", {});
+    if (!light) {
+        map = replaced_all(map, "\"classname\" \"light\"", "\"classname\" \"info_null\"");
+    }
+    return KingpinWorldspawnKeys(map, keys) + entities;
+}
 
+static std::string sun_ambient_key(const std::string &value)
+{
+    return "\"_sun_ambient\" \"" + value + "\"\n";
+}
+
+// a style-0 luxel: where it lies (rounded to whole units), its face's normal and texture, and its colour
+struct luxel_t
+{
+    qvec3d pos;
+    qvec3d normal;
+    std::string texture;
+    qvec3d color;
+};
+
+// the style-0 luxels of model's faces
+static std::vector<luxel_t> style0_luxels(const mbsp_t &bsp, int model = 0)
+{
+    std::vector<luxel_t> luxels;
+    const dmodelh2_t &m = bsp.dmodels.at(model);
+    for (int32_t i = m.firstface; i < m.firstface + m.numfaces; i++) {
+        const mface_t &face = bsp.dfaces.at(i);
+        if (face.lightofs < 0 || face.styles[0] != 0) {
+            continue;
+        }
+        const faceextents_t extents(face, bsp, LMSCALE_DEFAULT);
+        const qvec3d normal = Face_Normal(&bsp, &face);
+        for (int y = 0; y < extents.height(); y++) {
+            for (int x = 0; x < extents.width(); x++) {
+                const qvec3f at = extents.LMCoordToWorld({float(x), float(y)});
+                luxels.push_back(
+                    {{std::round(at[0]), std::round(at[1]), std::round(at[2])}, normal, Face_TextureName(&bsp, &face),
+                        qvec3d(LM_Sample(&bsp, &face, nullptr, extents, face.lightofs, {x, y}))});
+            }
+        }
+    }
+    return luxels;
+}
+
+// whether luxel is on the floor (z 0, facing up) with x0 <= x < x1 and y0 <= y < y1
+static bool on_floor(const luxel_t &luxel, double x0, double y0, double x1, double y1)
+{
+    return luxel.normal == qvec3d{0, 0, 1} && luxel.pos[2] == 0 && x0 <= luxel.pos[0] && luxel.pos[0] < x1 &&
+           y0 <= luxel.pos[1] && luxel.pos[1] < y1;
+}
+
+// whether luxel is on a wall
+static bool on_wall(const luxel_t &luxel)
+{
+    return luxel.normal[2] == 0;
+}
+
+// the open room's band on the -x wall: y 128..384, z 96..160
+static bool on_wall_band(const luxel_t &luxel)
+{
+    return luxel.normal == qvec3d{1, 0, 0} && luxel.pos[0] == 0 && 128 <= luxel.pos[1] && luxel.pos[1] < 384 &&
+           96 <= luxel.pos[2] && luxel.pos[2] < 160;
+}
+
+// the mean red of the luxels that pass
+template<typename Pred>
+static double mean_red(const std::vector<luxel_t> &luxels, Pred pass)
+{
+    double sum = 0;
+    size_t n = 0;
+    for (const luxel_t &luxel : luxels) {
+        if (pass(luxel)) {
+            sum += luxel.color[0];
+            n++;
+        }
+    }
+    EXPECT_GT(n, 0);
+    return n ? sum / n : 0;
+}
+
+// the open room's floor middle (x and y 128..384)
+static double floor_middle(const std::vector<luxel_t> &luxels)
+{
+    return mean_red(luxels, [](const luxel_t &l) { return on_floor(l, 128, 128, 384, 384); });
+}
+
+// the sky window map's floor under the window, along arm 1, and in arm 2's far patch that sees no sky face
+static double window_floor(const std::vector<luxel_t> &luxels)
+{
+    return mean_red(luxels, [](const luxel_t &l) { return on_floor(l, 32, 128, 160, 256); });
+}
+static double arm1_floor(const std::vector<luxel_t> &luxels)
+{
+    return mean_red(luxels, [](const luxel_t &l) { return on_floor(l, 16, 16, 368, 240); });
+}
+static double hidden_floor(const std::vector<luxel_t> &luxels)
+{
+    return mean_red(luxels, [](const luxel_t &l) { return on_floor(l, 384, 320, 448, 384); });
+}
+
+static const std::string lit_sky_ceiling = "kpc/sky 0 0 0 1 1 0 5 100";
+
+// _sun_ambient sets every sample that sees a lit sky face to the key's level, in luxel bytes, before bounce; the sky
+// faces' own light is gone, whatever their value (observed from the original tools' output)
+TEST_F(kingpinLight, sunAmbientLevel)
+{
+    for (const std::vector<std::string> &mode : {std::vector<std::string>{}, std::vector<std::string>{"-classic"}}) {
+        for (const int level : {20, 60}) {
+            std::vector<std::string> args = mode;
+            args.insert(args.end(), {"-bounce", "0"});
+            const auto luxels =
+                style0_luxels(sky_room("level" + std::to_string(level) + (mode.empty() ? "" : "_classic") + ".map",
+                    lit_sky_ceiling, sun_ambient_key(std::to_string(level)), args));
+            for (const luxel_t &l : luxels) {
+                if (on_floor(l, -1, -1, 513, 513) || on_wall(l)) {
+                    EXPECT_NEAR(l.color[0], level, 1) << (mode.empty() ? "defaults " : "-classic ") << l.pos;
+                }
+            }
+        }
+    }
+    for (const std::string value : {"50", "200"}) {
+        const auto luxels = style0_luxels(sky_room(
+            "value" + value + ".map", "kpc/sky 0 0 0 1 1 0 5 " + value, sun_ambient_key("20"), {"-bounce", "0"}));
+        for (const luxel_t &l : luxels) {
+            if (on_floor(l, -1, -1, 513, 513) || on_wall(l)) {
+                EXPECT_NEAR(l.color[0], 20, 1) << "value " << value << ' ' << l.pos;
+            }
+        }
+    }
+    const auto red = style0_luxels(sky_room("red.map", lit_sky_ceiling, sun_ambient_key("20 0 0"), {"-bounce", "0"}));
+    for (const luxel_t &l : red) {
+        if (on_floor(l, -1, -1, 513, 513) || on_wall(l)) {
+            EXPECT_NEAR(l.color[0], 20, 1) << l.pos;
+            EXPECT_EQ(l.color[1], 0) << l.pos;
+            EXPECT_EQ(l.color[2], 0) << l.pos;
+        }
+    }
+}
+
+// the faces in a sky face's own plane never see it: the ceiling round the window stays dark
+TEST_F(kingpinLight, sunAmbientCoplanar)
+{
+    const auto luxels = style0_luxels(
+        KingpinLightText("coplanar.map", sky_window_map(sun_ambient_key("20"), false), {"-bounce", "0"}).data);
+    size_t ceiling = 0;
+    for (const luxel_t &l : luxels) {
+        if (l.normal == qvec3d{0, 0, -1} && l.pos[2] == 256 && l.texture == "kpc/wall") {
+            EXPECT_EQ(l.color[0], 0) << l.pos;
+            ceiling++;
+        }
+    }
+    EXPECT_GT(ceiling, 0);
+}
+
+// lighting another game's map after a Kingpin map with the key: the key's level and pieces are Kingpin's alone
+TEST_F(kingpinLight, sunAmbientOtherGame)
+{
+    // the room compiled and lit as Quake II by upstream's qbsp and light; each face's lightmap
+    const auto quake2 = [] {
+        const fs::path map = KingpinTestDir() / "quake2.map", bsp = KingpinTestDir() / "quake2.bsp";
+        KingpinWriteText(map, sky_room_text(lit_sky_ceiling, {}));
+        kingpin::set_default_game(false);
+        // Kingpin is the default game again when the run ends, however it ends
+        struct kingpin_again_t
+        {
+            ~kingpin_again_t() { kingpin::set_default_game(true); }
+        } const kingpin_again;
+        InitQBSP({"", "-noverbose", "-q2bsp", "-path", KingpinMapsDir().string(), map.string(), bsp.string()});
+        ProcessFile();
+        light_main({"", "-noverbose", "-nodefaultpaths", "-path", KingpinMapsDir().string(), bsp.string()});
+        const mbsp_t data = KingpinLoad(bsp);
+        EXPECT_EQ(data.loadversion, &bspver_q2);
+        return KingpinFaceLightmaps(data);
+    };
+    const auto before = quake2();
+    sky_room("kingpin.map", lit_sky_ceiling, sun_ambient_key("20"));
+    EXPECT_EQ(before, quake2());
+}
+
+// where arm 2's floor starts to see a centre of the window's 64-unit pieces, row by row
+TEST_F(kingpinLight, sunAmbientEdge)
+{
+    const auto luxels = style0_luxels(
+        KingpinLightText("edge.map", sky_window_map(sun_ambient_key("20"), false), {"-bounce", "0"}).data);
+    // the first lit x in the rows y 272..368 (observed from the original tools' output); none at y 368
+    const std::vector<std::pair<double, double>> rows{
+        {272, 432}, {288, 464}, {304, 512}, {320, 544}, {336, 592}, {352, 624}, {368, -1}};
+    for (const auto &[y, expected] : rows) {
+        double first = -1;
+        for (const luxel_t &l : luxels) {
+            if (on_floor(l, 384, y, 641, y + 1) && l.color[0] >= 10 && (first < 0 || l.pos[0] < first)) {
+                first = l.pos[0];
+            }
+        }
+        if (expected < 0) {
+            EXPECT_EQ(first, -1) << "y " << y;
+        } else {
+            EXPECT_NEAR(first, expected, 16) << "y " << y;
+        }
+    }
+}
+
+// -classic, with bounce: the levels the original light gives with the key, within 15%, where the key gives most of
+// the level
+TEST_F(kingpinLight, sunAmbientClassic)
+{
+    for (const auto &[level, floor, band] : {std::tuple{20, 26.4, 29.5}, std::tuple{60, 80.1, 89.4}}) {
+        const auto luxels = style0_luxels(sky_room("classic" + std::to_string(level) + ".map", lit_sky_ceiling,
+            sun_ambient_key(std::to_string(level)), {"-classic"}));
+        EXPECT_NEAR(floor_middle(luxels), floor, floor * 0.15) << level;
+        EXPECT_NEAR(mean_red(luxels, on_wall_band), band, band * 0.15) << level;
+    }
+    const auto luxels =
+        style0_luxels(KingpinLightText("window.map", sky_window_map(sun_ambient_key("20")), {"-classic"}).data);
+    EXPECT_NEAR(window_floor(luxels), 42.0, 42.0 * 0.15);
+    EXPECT_NEAR(arm1_floor(luxels), 48.4, 48.4 * 0.15);
+    // what the level bounces into the patch that sees no sky face: its rise over the same map without the key
+    const auto without = style0_luxels(KingpinLightText("window_without.map", sky_window_map({}), {"-classic"}).data);
+    EXPECT_NEAR(hidden_floor(luxels) - hidden_floor(without), 6.0, 2.0);
+}
+
+// the defaults, with bounce: the level and what it bounces, no more than -classic's
+TEST_F(kingpinLight, sunAmbientDefaults)
+{
+    for (const auto &[level, classic] : {std::pair{20, 26.4}, std::pair{60, 80.1}}) {
+        const double floor = floor_middle(style0_luxels(sky_room(
+            "defaults" + std::to_string(level) + ".map", lit_sky_ceiling, sun_ambient_key(std::to_string(level)))));
+        EXPECT_GE(floor, level);
+        EXPECT_LE(floor, classic * 1.15);
+    }
+    const double without = hidden_floor(style0_luxels(KingpinLightText("without.map", sky_window_map({})).data));
+    const double with =
+        hidden_floor(style0_luxels(KingpinLightText("with.map", sky_window_map(sun_ambient_key("20"))).data));
+    EXPECT_GT(with, without);
+}
+
+// a world brush blocks the line to the sky's pieces; a brush entity without its own shadow key does not, on itself
+// either
+TEST_F(kingpinLight, sunAmbientShadows)
+{
+    // the slab x 224..240 across arm 1; the floor behind it (x 256..320) sees no window piece past it
+    const std::string slab = KingpinBox({224, 0, 0}, {240, 256, 128}, "kpc/wall 0 0 0 1 1 0 0 0");
+    const auto behind = [](const luxel_t &l) { return on_floor(l, 256, 16, 321, 241); };
+    for (const auto &[classname, level] : {std::pair{"func_group", 0}, std::pair{"func_wall", 20}}) {
+        const std::string entity = "{\n\"classname\" \"" + std::string(classname) + "\"\n" + slab + "}\n";
+        const auto luxels = style0_luxels(
+            KingpinLightText("slab.map", sky_window_map(sun_ambient_key("20"), false, entity), {"-bounce", "0"}).data);
+        size_t n = 0;
+        for (const luxel_t &l : luxels) {
+            if (behind(l)) {
+                EXPECT_NEAR(l.color[0], level, 1) << classname << ' ' << l.pos;
+                n++;
+            }
+        }
+        EXPECT_GT(n, 0) << classname;
+    }
+
+    // the pillar x 224..256, y 160..192 as a func_wall: its +x and -y faces, which face away from the window, get the
+    // level
+    const std::string pillar = "{\n\"classname\" \"func_wall\"\n" +
+                               KingpinBox({224, 160, 0}, {256, 192, 192}, "kpc/wall 0 0 0 1 1 0 0 0") + "}\n";
+    const auto luxels = style0_luxels(
+        KingpinLightText("pillar.map", sky_window_map(sun_ambient_key("20"), false, pillar), {"-bounce", "0"}).data, 1);
+    size_t n = 0;
+    for (const luxel_t &l : luxels) {
+        if (l.normal == qvec3d{1, 0, 0} || l.normal == qvec3d{0, -1, 0}) {
+            EXPECT_NEAR(l.color[0], 20, 1) << l.pos;
+            n++;
+        }
+    }
+    EXPECT_GT(n, 0);
+}
+
+// an all-zero key is no level: the sky keeps its own light (observed from the original tools' output)
+TEST_F(kingpinLight, sunAmbientZero)
+{
+    const auto plain = KingpinFaceLightmaps(sky_room("plain.map", lit_sky_ceiling, {}));
+    for (const std::string value : {"0", "0 0 0"}) {
+        EXPECT_EQ(plain, KingpinFaceLightmaps(sky_room("zero.map", lit_sky_ceiling, sun_ambient_key(value)))) << value;
+    }
+}
+
+// _sky_ambient is noted and ignored, alone and beside _sun_ambient (observed from the original tools' output)
+TEST_F(kingpinLight, skyAmbientIgnored)
+{
+    const std::string sky_ambient = "\"_sky_ambient\" \"20\"\n";
+    const std::string note = "key \"_sky_ambient\" on worldspawn is not supported yet";
+    EXPECT_EQ(KingpinFaceLightmaps(KingpinLightText("plain.map", sky_window_map({})).data),
+        KingpinFaceLightmaps(KingpinLightText("sky.map", sky_window_map(sky_ambient)).data));
+    EXPECT_EQ(KingpinLogCount(note), 1);
+    EXPECT_EQ(KingpinFaceLightmaps(KingpinLightText("sun.map", sky_window_map(sun_ambient_key("20"))).data),
+        KingpinFaceLightmaps(KingpinLightText("both.map", sky_window_map(sun_ambient_key("20") + sky_ambient)).data));
+    EXPECT_EQ(KingpinLogCount(note), 2);
+}
+
+// each face's lightmap of style, in face order (empty for a face without one)
+static std::vector<std::vector<uint8_t>> style_lightmaps(const mbsp_t &bsp, uint8_t style)
+{
+    std::vector<std::vector<uint8_t>> lightmaps;
+    const auto all = KingpinFaceLightmaps(bsp);
+    for (size_t i = 0; i < bsp.dfaces.size(); i++) {
+        const auto &styles = bsp.dfaces[i].styles;
+        const auto at = std::find(styles.begin(), styles.end(), style);
+        const size_t bytes = 3 * faceextents_t(bsp.dfaces[i], bsp, LMSCALE_DEFAULT).numsamples();
+        const size_t from = (at - styles.begin()) * bytes;
+        lightmaps.emplace_back();
+        if (at != styles.end() && from + bytes <= all[i].size()) {
+            lightmaps.back().assign(all[i].begin() + from, all[i].begin() + from + bytes);
+        }
+    }
+    return lightmaps;
+}
+
+TEST_F(kingpinLight, sunAmbientNeedsLitSky)
+{
     // lit sky faces and no sun keys: the key changes the lighting, with no sun warning
-    const std::string lit_sky = replaced_all(map, sun_angle, {}), sun_light = "\"_sun_light\" \"150\"";
-    const auto without =
-        KingpinFaceLightmaps(KingpinLightText("lit_sky.map", replaced_all(lit_sky, sun_light, {})).data);
-    const std::string ambient = replaced_all(lit_sky, sun_light, "\"_sun_ambient\" \"20\"");
-    EXPECT_NE(without, KingpinFaceLightmaps(KingpinLightText("ambient.map", ambient).data));
+    const auto without = KingpinFaceLightmaps(KingpinLightText("lit_sky.map", sky_window_map({})).data);
+    EXPECT_NE(
+        without, KingpinFaceLightmaps(KingpinLightText("ambient.map", sky_window_map(sun_ambient_key("20"))).data));
     EXPECT_EQ(KingpinLogCount(sun_warning), 0);
 
-    // sky faces without LIGHT: the key changes no luxel
-    const std::string sky_only = replaced_all(map, "kpc/sky 0 0 0 1 1 0 5 100", "kpc/sky 0 0 0 1 1 0 4 100");
+    // sky faces without LIGHT: the key changes no luxel, and gives the sun warning once a run
+    const std::string sky_only = replaced_all(sky_window_map({}), lit_sky_ceiling, "kpc/sky 0 0 0 1 1 0 4 100");
     const auto plain = KingpinFaceLightmaps(KingpinLightText("sky_only.map", sky_only).data);
     for (const std::string value : {"20", "20 0 0"}) {
-        const std::string keyed = replaced_all(sky_only, sun_angle, sun_angle + "\n\"_sun_ambient\" \"" + value + "\"");
+        const std::string keyed = KingpinWorldspawnKeys(sky_only, sun_ambient_key(value));
         EXPECT_EQ(plain, KingpinFaceLightmaps(KingpinLightText("sky_only_ambient.map", keyed).data)) << value;
     }
+    EXPECT_EQ(KingpinLogCount(sun_warning), 2);
+
+    // a switchable light's own lightmaps: the key changes none
+    const std::string styled =
+        "{\n\"classname\" \"light\"\n\"origin\" \"288 64 128\"\n\"light\" \"200\"\n\"style\" \"1\"\n}\n";
+    const auto style1 = style_lightmaps(KingpinLightText("styled.map", sky_window_map({}, true, styled)).data, 1);
+    EXPECT_NE(style1, std::vector<std::vector<uint8_t>>(style1.size()));
+    EXPECT_EQ(style1,
+        style_lightmaps(
+            KingpinLightText("styled_ambient.map", sky_window_map(sun_ambient_key("20"), true, styled)).data, 1));
 }
 
 TEST_F(kingpinLight, noBspxByDefault)
