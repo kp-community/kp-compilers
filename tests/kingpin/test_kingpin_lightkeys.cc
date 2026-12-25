@@ -602,6 +602,9 @@ TEST_F(kingpinLightKeys, sunSurfaceTable)
     // one number beside a sun key: that value in place of the face's; _sky_surface the same
     const mbsp_t at50_bsp = lit("at50", room(room_light, light + kv("_sun_surface", "50"), {}, true)).data;
     const auto at50 = face_luxels(at50_bsp);
+    EXPECT_EQ(
+        1, KingpinLogCount("worldspawn \"_sun_surface\" \"50\": the lit sky faces light at 50 beside the sun keys"));
+    EXPECT_EQ(3, KingpinLogCount("\"_sun_surface\" \"50\": the lit sky faces give no light of their own: no sun key"));
     EXPECT_NE(at50, plain);
     // the lit sky face's own lightmap, never drawn, keeps the floor of its face's value at the defaults: left out
     EXPECT_EQ(face_luxels(at50_bsp, false), face_luxels(lit("value50", sky_value_map(sky, "50")).data, false));
@@ -632,6 +635,15 @@ TEST_F(kingpinLightKeys, sunSurfaceBounds)
     }
     EXPECT_EQ(lightmap("light", room(room_light, kv("_sun_light", "150"), {}, true)).data,
         lightmap("light_bad", room(room_light, kv("_sun_light", "150") + kv("_sun_surface", "1 1"), {}, true)).data);
+
+    // a sun's strength key whose magnitude is above 1,000,000 is refused with the warning: the strength without it
+    for (const char *key : {"_sun2", "_sun3", "_sun4"}) {
+        const std::string strength = key + std::string("_light");
+        EXPECT_EQ(sun_room("strength", kv(key, "sunpt")).data,
+            sun_room("too_strong", kv(key, "sunpt") + kv(strength, "-2000000")).data)
+            << key;
+        EXPECT_EQ(1, KingpinLogCount("worldspawn key \"" + strength + "\" has an invalid value \"-2000000\""));
+    }
 }
 
 // beside _sun_ambient the sky's own light follows _sun_surface and the level adds (observed from the original tools'
