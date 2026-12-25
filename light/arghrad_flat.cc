@@ -18,7 +18,8 @@
 */
 
 // Kingpin's flat lightmaps: a face light leaves without a lightmap because it cannot use its texture axes (qbsp's
-// projection test) gets a lightmap of one tone at the size the engine reads, in the tone of the lit faces beside it.
+// projection test) gets a lightmap of one tone that covers the size the engine reads, in the tone of the lit faces
+// beside it.
 
 #include <light/arghrad.hh>
 
@@ -51,6 +52,11 @@ constexpr double first_greatest = -99999;
 // a lightmap page: under 128 luxels wide, at most 128 high
 constexpr int page_width = 128;
 constexpr int page_height = 128;
+// the luxels a flat lightmap has on each axis beyond light's size: the renderer sums a corner's texture coordinate in
+// single precision, light in long double, so where the corners lie on a multiple of 16 the renderer's floor and ceiling
+// can each move by one; the tone reads the same at any size, and the renderer never reads past the lightmap (past the
+// lump's end, for the last one, it would refuse the map)
+constexpr int flat_margin = 2;
 
 // the vertex numbers of face's corners, if its edges and vertices are in range and it has at least three
 std::optional<std::vector<uint32_t>> face_vertices(const mbsp_t &bsp, const mface_t &face)
@@ -147,7 +153,8 @@ size_t flat_lightmaps(mbsp_t &bsp)
     if (bsp.loadversion->game != &gamedef_kingpin) {
         return 0;
     }
-    // the faces light left unlit for texture axes it cannot use (qbsp's projection test, light's own), with their size
+    // the faces light left unlit for texture axes it cannot use (qbsp's projection test, light's own) whose lightmap
+    // fits a page with its margin, with light's size
     std::vector<std::pair<size_t, faceextents_t>> flat;
     for (size_t i = 0; i < bsp.dfaces.size(); i++) {
         const mface_t &face = bsp.dfaces[i];
@@ -157,7 +164,8 @@ size_t flat_lightmaps(mbsp_t &bsp)
             continue;
         }
         const std::optional<faceextents_t> extents = lightmap_extents(bsp, face);
-        if (extents && !mapfile::brush_side_t::is_valid_texture_projection(Face_Normal(&bsp, &face), texinfo->vecs)) {
+        if (extents && extents->width() + flat_margin < page_width && extents->height() + flat_margin <= page_height &&
+            !mapfile::brush_side_t::is_valid_texture_projection(Face_Normal(&bsp, &face), texinfo->vecs)) {
             flat.emplace_back(i, *extents);
         }
     }
@@ -210,7 +218,7 @@ size_t flat_lightmaps(mbsp_t &bsp)
         for (int c = 0; c < 3; c++) {
             tone[c] = uint8_t(std::lround(luxels.first[c] / double(luxels.second)));
         }
-        toned.emplace_back(i, extents.numsamples(), tone);
+        toned.emplace_back(i, (extents.width() + flat_margin) * (extents.height() + flat_margin), tone);
     }
 
     size_t count = 0;
