@@ -22,8 +22,6 @@ std::ostream &operator<<(std::ostream &os, const texdef_valve_t &v)
 
 /*static*/ bool brush_side_t::is_valid_texture_projection(const qvec3f &faceNormal, const texvecf &vecs)
 {
-    // TODO: This doesn't match how light does it (TexSpaceToWorld)
-
     for (int row = 0; row < 2; ++row) {
         for (int col = 0; col < 4; ++col) {
             if (!std::isfinite(vecs.row(row)[col])) {
