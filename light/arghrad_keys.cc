@@ -24,7 +24,10 @@
 //
 // | Key (on)                                        | Meaning in Kingpin                                          |
 // |-------------------------------------------------|-------------------------------------------------------------|
-// | light, _light, _color, style, origin (light)     | the same as upstream's                                       |
+// | light, _light, style, origin (light)             | the same as upstream's                                       |
+// | _color (light)                                   | a hue: scaled so its brightest channel is full (any grey no  |
+// |                                                  |   colour); a zero colour, or one with a channel below 0,     |
+// |                                                  |   ignored with a warning                                     |
 // | wait, _wait, _fade (light)                       | upstream's distance scale (wait)                             |
 // | _falloff (light)                                 | 0 linear, 1 brightness / distance, 2 brightness / distance^2 |
 // | falloff (light)                                  | ignored                                                      |
@@ -649,6 +652,23 @@ void light_entity(const mbsp_t *bsp, light_t &light)
     }
     if (scale != 1) {
         light.light.set_value(light.light.value() * scale, settings::source::MAP);
+    }
+    // the colour is a hue, its brightest channel full, so any grey is no colour (observed from the original tools'
+    // output)
+    if (light.color.get_source() == settings::source::MAP) {
+        const qvec3f c = light.color.value();
+        const float most = qv::max(c);
+        if (std::isfinite(qv::length(c)) && most > 0 &&
+            std::all_of(c.begin(), c.end(), [](float x) { return x >= 0; })) {
+            light.color.set_value(c / most, settings::source::MAP);
+        } else {
+            for (const auto &[key, value] : *light.epairs) {
+                if (light.find_setting(key) == &light.color) {
+                    warn_light(light, key, value);
+                }
+            }
+            light.color.reset();
+        }
     }
     // upstream divides a light among the copies _deviance makes (16 when _samples is 0) for its other formulas only.
     // A linear light given the distance where it reaches 0 as falloff falls along the same line,

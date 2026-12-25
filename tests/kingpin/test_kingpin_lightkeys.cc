@@ -166,6 +166,27 @@ TEST_F(kingpinLightKeys, colorLightAndNegativeLight)
     EXPECT_LT(total(lightmap("negative", room(room_light, {}, dark))), total(plain));
 }
 
+// a light's _color is a hue: its brightest channel full, so every grey is no colour and a tint keeps the brightest
+// channel's light (observed from the original tools' output)
+TEST_F(kingpinLightKeys, lightColourLaw)
+{
+    const auto plain = lightmap("plain", room(room_light));
+    for (const char *grey : {"0.1 0.1 0.1", "0.5 0.5 0.5", "1 1 1", "255 255 255"}) {
+        EXPECT_EQ(plain.data, lightmap("grey", room(room_light + kv("_color", grey))).data) << grey;
+    }
+    const auto tint = lightmap("tint", room(room_light + kv("_color", "1 0.5 0.25")));
+    EXPECT_EQ(tint.data, lightmap("dim_tint", room(room_light + kv("_color", "0.4 0.2 0.1"))).data);
+    // the brightest channel as without a colour, the others in proportion (each byte within 1)
+    luxels_t expected{plain.data};
+    for (size_t i = 0; i < expected.data.size(); i++) {
+        expected.data[i] = uint8_t(std::lround(plain.data[i] * std::array{1.0, 0.5, 0.25}[i % 3]));
+    }
+    EXPECT_EQ(tint, expected);
+    EXPECT_NE(tint, plain);
+    EXPECT_EQ(plain.data, lightmap("zero", room(room_light + kv("_color", "0 0 0"))).data);
+    EXPECT_EQ(1, KingpinLogCount("light at [256 488 200]: \"_color\" \"0 0 0\" is out of range"));
+}
+
 // a 0-255 _color, written by kpc-bsp on the 0-1 scale, lights the map exactly as the 0-255 value does (one thread:
 // the same sums in the same order), and kpc-light keeps the written value
 TEST_F(kingpinLightKeys, colorScaleKeepsLighting)
