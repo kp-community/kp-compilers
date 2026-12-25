@@ -144,6 +144,16 @@ TEST_F(kingpinLight, classicExtra)
     EXPECT_EQ(light_options.extra.value(), 2);
 }
 
+// -extra4 wins over the 2 x 2 default, with -classic and after -noextra too
+TEST_F(kingpinLight, extra4BeatsDefault)
+{
+    for (const std::vector<std::string> &args : {std::vector<std::string>{"-extra4"},
+             std::vector<std::string>{"-classic", "-extra4"}, std::vector<std::string>{"-noextra", "-extra4"}}) {
+        KingpinLight("kp_light_room.map", args);
+        EXPECT_EQ(light_options.extra.value(), 4) << args.front();
+    }
+}
+
 // a 64 x 64 surface light of the given value under the ceiling, with the given texture
 static std::string patch_room(const std::string &texture, int value = 10000)
 {
@@ -326,6 +336,57 @@ TEST_F(kingpinLight, sunNeedsLitSky)
     EXPECT_EQ(KingpinLogCount(warning), 3);
 }
 
+// each face's lightmap, in face order (upstream lays the lightmaps out in the order its threads finish them)
+static std::vector<std::vector<uint8_t>> face_lightmaps(const mbsp_t &bsp)
+{
+    std::vector<std::vector<uint8_t>> lightmaps;
+    for (const mface_t &face : bsp.dfaces) {
+        const size_t styles =
+            std::count_if(face.styles.begin(), face.styles.end(), [](uint8_t s) { return s != 255; });
+        const size_t bytes = 3 * styles * faceextents_t(face, bsp, LMSCALE_DEFAULT).numsamples();
+        if (face.lightofs < 0) {
+            lightmaps.emplace_back();
+        } else if (size_t(face.lightofs) + bytes > bsp.dlightdata.size()) {
+            ADD_FAILURE() << "lightmap outside the lump";
+            lightmaps.emplace_back();
+        } else {
+            lightmaps.emplace_back(
+                bsp.dlightdata.begin() + face.lightofs, bsp.dlightdata.begin() + face.lightofs + bytes);
+        }
+    }
+    return lightmaps;
+}
+
+// text with every from replaced by to
+static std::string replaced_all(std::string text, const std::string &from, const std::string &to)
+{
+    EXPECT_NE(text.find(from), std::string::npos) << from;
+    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+        text.replace(at, from.size(), to);
+    }
+    return text;
+}
+
+TEST_F(kingpinLight, sunAmbientNeedsLitSky)
+{
+    const std::vector<uint8_t> file = KingpinReadFile(KingpinMapsDir() / "kp_light_sky.map");
+    const std::string map(file.begin(), file.end());
+    const std::string sun_angle = "\"_sun_angle\" \"0 -60\"";
+
+    // lit sky faces and no sun keys: no sun warning
+    light_text("ambient.map",
+        replaced_all(replaced_all(map, "\"_sun_light\" \"150\"", "\"_sun_ambient\" \"20\""), sun_angle, {}));
+    EXPECT_EQ(KingpinLogCount("WARNING: the sun keys light nothing"), 0);
+
+    // sky faces without LIGHT: the key changes no luxel
+    const std::string sky_only = replaced_all(map, "kpc/sky 0 0 0 1 1 0 5 100", "kpc/sky 0 0 0 1 1 0 4 100");
+    const auto plain = face_lightmaps(light_text("sky_only.map", sky_only).data);
+    for (const std::string value : {"20", "20 0 0"}) {
+        const std::string keyed = replaced_all(sky_only, sun_angle, sun_angle + "\n\"_sun_ambient\" \"" + value + "\"");
+        EXPECT_EQ(plain, face_lightmaps(light_text("sky_only_ambient.map", keyed).data)) << value;
+    }
+}
+
 TEST_F(kingpinLight, noBspxByDefault)
 {
     const fs::path bsp = KingpinLight("kp_light_room.map").bsp;
@@ -341,22 +402,15 @@ TEST_F(kingpinLight, noBspxByDefault)
     EXPECT_LE(file.size(), (end + 3) & ~size_t(3));
 }
 
-// each face's lightmap is the same on every run; the lump's order of faces is not (upstream lays the lightmaps out in
-// the order its threads finish them)
+// each face's lightmap is the same on every run; the lump's order of faces is not
 TEST_F(kingpinLight, deterministic)
 {
     const mbsp_t first = KingpinLight("kp_light_room.map").data;
     const mbsp_t second = KingpinLight("kp_light_room.map").data;
-    ASSERT_EQ(first.dfaces.size(), second.dfaces.size());
     ASSERT_EQ(first.dlightdata.size(), second.dlightdata.size());
-    for (size_t i = 0; i < first.dfaces.size(); i++) {
-        const mface_t &a = first.dfaces[i], &b = second.dfaces[i];
-        const size_t styles = std::count_if(a.styles.begin(), a.styles.end(), [](uint8_t s) { return s != 255; });
-        const size_t bytes = 3 * styles * faceextents_t(a, first, LMSCALE_DEFAULT).numsamples();
-        ASSERT_LE(size_t(a.lightofs) + bytes, first.dlightdata.size());
-        ASSERT_LE(size_t(b.lightofs) + bytes, second.dlightdata.size());
-        EXPECT_TRUE(std::equal(first.dlightdata.begin() + a.lightofs, first.dlightdata.begin() + a.lightofs + bytes,
-            second.dlightdata.begin() + b.lightofs))
-            << "face " << i;
+    const auto a = face_lightmaps(first), b = face_lightmaps(second);
+    ASSERT_EQ(a.size(), b.size());
+    for (size_t i = 0; i < a.size(); i++) {
+        EXPECT_EQ(a[i], b[i]) << "face " << i;
     }
 }
