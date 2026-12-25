@@ -396,8 +396,9 @@ std::span<const ibsp_limit_t> ibsp_limits()
     // (qcommon/cmodel.c:860-866, run at every map load) needs room for 6 nodes, 1 brush, 1 leaf brush, 6 brush sides,
     // 12 planes and 1 leaf, and the renderer takes at most MAX_MAP_SURFEDGES - 1 surface edges
     // (ref_gl/gl_model.c:1277). The renderer reads a leaf's face numbers as signed 16-bit (ref_gl/gl_model.c
-    // Mod_LoadMarksurfaces), so it draws at most 32768 faces. MAX_MAP_LIGHTING is left out (the renderer takes four
-    // times as much), as are MAX_MAP_PORTALS and MAX_MAP_ENTITIES, which no loader reads.
+    // Mod_LoadMarksurfaces), so it draws at most 32768 faces. The renderer takes four times MAX_MAP_LIGHTING bytes of
+    // lighting (ref_gl/gl_model.c Mod_LoadLighting; the factor is the engine's). MAX_MAP_PORTALS and MAX_MAP_ENTITIES
+    // are left out: no loader reads them.
     static constexpr ibsp_limit_t limits[] = {
         {"MAX_MAP_MODELS", Q2_LUMP_MODELS, 1024},
         {"MAX_MAP_BRUSHES", Q2_LUMP_BRUSHES, 8192 - 1},
@@ -415,6 +416,7 @@ std::span<const ibsp_limit_t> ibsp_limits()
         {"MAX_MAP_LEAFBRUSHES", Q2_LUMP_LEAFBRUSHES, 65536 - 1},
         {"MAX_MAP_EDGES", Q2_LUMP_EDGES, 128000},
         {"MAX_MAP_SURFEDGES", Q2_LUMP_SURFEDGES, 256000 - 1},
+        {"MAX_MAP_LIGHTING", Q2_LUMP_LIGHTING, 4 * 0x200000},
         {"MAX_MAP_VISIBILITY", Q2_LUMP_VISIBILITY, 0x100000},
     };
     return limits;

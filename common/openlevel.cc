@@ -46,6 +46,7 @@ static size_t ibsp_count(const mbsp_t &bsp, int lump)
         case Q2_LUMP_NODES: return bsp.dnodes.size();
         case Q2_LUMP_TEXINFO: return bsp.texinfo.size();
         case Q2_LUMP_FACES: return bsp.dfaces.size();
+        case Q2_LUMP_LIGHTING: return bsp.dlightdata.size();
         case Q2_LUMP_LEAFS: return bsp.dleafs.size();
         case Q2_LUMP_LEAFFACES: return bsp.dleaffaces.size();
         case Q2_LUMP_LEAFBRUSHES: return bsp.dleafbrushes.size();
