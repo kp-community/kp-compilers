@@ -105,6 +105,36 @@ TEST_F(kingpinEngine, unlitFace)
     EXPECT_NE(fill.find("= 255"), std::string::npos) << fill;
 }
 
+// the renderer sizes a face's lightmap from its texture coordinates alone, at 16 units a luxel, and reads none for sky
+// or water (fact_flat_lightmap)
+TEST_F(kingpinEngine, flatLightmap)
+{
+    const char *dir = std::getenv("KP_ENGINE_DIR");
+    if (!dir) {
+        GTEST_SKIP() << "KP_ENGINE_DIR is not set";
+    }
+    const fs::path engine(dir);
+
+    const std::string gl_model = engine_text(engine / "ref_gl" / "gl_model.c");
+    const size_t samples = gl_model.find("static byte *Mod_FaceSamples");
+    ASSERT_NE(samples, std::string::npos);
+    const std::string samples_body = gl_model.substr(samples, gl_model.find("\n}", samples) - samples);
+    EXPECT_NE(
+        samples_body.find("luxels = ((surf->extents[0] >> 4) + 1) * ((surf->extents[1] >> 4) + 1)"), std::string::npos)
+        << samples_body;
+    const size_t extents = gl_model.find("void CalcSurfaceExtents");
+    ASSERT_NE(extents, std::string::npos);
+    const std::string extents_body = gl_model.substr(extents, gl_model.find("\n}", extents) - extents);
+    EXPECT_NE(extents_body.find("tex->vecs"), std::string::npos) << extents_body;
+    EXPECT_EQ(extents_body.find("plane"), std::string::npos) << extents_body;
+
+    const std::string gl_model_h = engine_text(engine / "ref_gl" / "gl_model.h");
+    const size_t nolightmap = gl_model_h.find("#define SURF_NOLIGHTMAP");
+    ASSERT_NE(nolightmap, std::string::npos);
+    const std::string line = gl_model_h.substr(nolightmap, gl_model_h.find('\n', nolightmap) - nolightmap);
+    EXPECT_NE(line.find("(SURF_SKY | SURF_WARP)"), std::string::npos) << line;
+}
+
 // a junior (a light that lights models) takes its colour as three floats after its origin, and the renderer uses it
 // where it uses a dynamic light's colour, which is on 0-1: the scale kpc-bsp writes a light's _color on
 TEST_F(kingpinEngine, juniorColor)
