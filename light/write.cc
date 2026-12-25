@@ -393,8 +393,8 @@ static void WriteSingleLightmap(const mbsp_t *bsp, const mface_t *face, const li
 
     for (int t = 0; t < output_height; t++) {
         for (int s = 0; s < output_width; s++) {
-            const int input_sample_s = (s / (float)output_width) * actual_width;
-            const int input_sample_t = (t / (float)output_height) * actual_height;
+            const int input_sample_s = s * actual_width / output_width;
+            const int input_sample_t = t * actual_height / output_height;
             const int sampleindex = (input_sample_t * actual_width) + input_sample_s;
 
             if (lit || out) {
@@ -470,8 +470,10 @@ static void WriteSingleLightmap_FromDecoupled(const mbsp_t *bsp, const mface_t *
     const lightmap_t *lm, const int output_width, const int output_height, uint8_t *out, uint8_t *lit, uint8_t *lux,
     uint8_t *hdr)
 {
-    // this is the lightmap data in the "decoupled" coordinate system
-    std::vector<qvec4f> fullres = LightmapColorsToGLMVector(lightsurf, lm);
+    // the lightmap in the "decoupled" coordinate system as WriteSingleLightmap writes it, before -soft
+    const std::vector<qvec4f> fullres = IntegerDownsampleImage(
+        FloodFillTransparent(LightmapColorsToGLMVector(lightsurf, lm), lightsurf->width, lightsurf->height),
+        lightsurf->width, lightsurf->height, light_options.extra.value());
 
     // maps a luxel in the vanilla lightmap to the corresponding position in the decoupled lightmap
     const qmat4x4f vanillaLMToDecoupled =
@@ -479,10 +481,10 @@ static void WriteSingleLightmap_FromDecoupled(const mbsp_t *bsp, const mface_t *
 
     // samples the "decoupled" lightmap at an integer coordinate, with clamping
     auto tex = [&lightsurf, &fullres](int x, int y) -> qvec4f {
-        const int x_clamped = std::clamp(x, 0, lightsurf->width - 1);
-        const int y_clamped = std::clamp(y, 0, lightsurf->height - 1);
+        const int x_clamped = std::clamp(x, 0, lightsurf->extents.width() - 1);
+        const int y_clamped = std::clamp(y, 0, lightsurf->extents.height() - 1);
 
-        const int sampleindex = (y_clamped * lightsurf->width) + x_clamped;
+        const int sampleindex = (y_clamped * lightsurf->extents.width()) + x_clamped;
         assert(sampleindex >= 0);
         assert(sampleindex < fullres.size());
 
@@ -493,8 +495,6 @@ static void WriteSingleLightmap_FromDecoupled(const mbsp_t *bsp, const mface_t *
         for (int s = 0; s < output_width; s++) {
             // convert from vanilla lm coord to decoupled lm coord
             qvec2f decoupled_lm_coord = vanillaLMToDecoupled * qvec4f(s, t, 0, 1);
-
-            decoupled_lm_coord = decoupled_lm_coord * light_options.extra.value();
 
             // split into integer/fractional part for bilinear interpolation
             const int coord_floor_x = (int)decoupled_lm_coord[0];

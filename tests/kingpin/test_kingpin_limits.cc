@@ -59,6 +59,7 @@ static void set_count(mbsp_t &bsp, int lump, size_t count)
         case Q2_LUMP_NODES: bsp.dnodes.resize(count); return;
         case Q2_LUMP_TEXINFO: bsp.texinfo.resize(count); return;
         case Q2_LUMP_FACES: bsp.dfaces.resize(count); return;
+        case Q2_LUMP_LIGHTING: bsp.dlightdata.resize(count); return;
         case Q2_LUMP_LEAFS: bsp.dleafs.resize(count); return;
         case Q2_LUMP_LEAFFACES: bsp.dleaffaces.resize(count); return;
         case Q2_LUMP_LEAFBRUSHES: bsp.dleafbrushes.resize(count); return;
@@ -114,7 +115,8 @@ TEST_F(kingpinLimits, table)
         {"MAX_MAP_AREAPORTALS", 18, 1024}, {"MAX_MAP_PLANES", 1, 65524}, {"MAX_MAP_NODES", 4, 65530},
         {"MAX_MAP_BRUSHSIDES", 15, 65530}, {"MAX_MAP_LEAFS", 8, 65535}, {"MAX_MAP_VERTS", 2, 65536},
         {"MAX_MAP_FACES", 6, 32768}, {"MAX_MAP_LEAFFACES", 9, 65536}, {"MAX_MAP_LEAFBRUSHES", 10, 65535},
-        {"MAX_MAP_EDGES", 11, 128000}, {"MAX_MAP_SURFEDGES", 12, 255999}, {"MAX_MAP_VISIBILITY", 3, 0x100000}};
+        {"MAX_MAP_EDGES", 11, 128000}, {"MAX_MAP_SURFEDGES", 12, 255999}, {"MAX_MAP_LIGHTING", 7, 0x800000},
+        {"MAX_MAP_VISIBILITY", 3, 0x100000}};
 
     const auto limits = kingpin::ibsp_limits();
     ASSERT_EQ(limits.size(), std::size(expected));

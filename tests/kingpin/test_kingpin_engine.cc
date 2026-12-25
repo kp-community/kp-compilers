@@ -122,9 +122,9 @@ TEST_F(kingpinEngine, facts)
             engine_limits[name] = value;
         }
     }
-    // left out of the table: the renderer takes four times MAX_MAP_LIGHTING, and no loader reads MAX_MAP_PORTALS or
-    // MAX_MAP_ENTITIES
-    engine_limits.erase("MAX_MAP_LIGHTING");
+    // the renderer takes four times MAX_MAP_LIGHTING bytes of lighting (asserted in lightmapFacts); left out of the
+    // table: MAX_MAP_PORTALS and MAX_MAP_ENTITIES, which no loader reads
+    engine_limits.at("MAX_MAP_LIGHTING") *= 4;
     engine_limits.erase("MAX_MAP_PORTALS");
     engine_limits.erase("MAX_MAP_ENTITIES");
     // the records the loaders keep for themselves: the box hull of CM_InitBoxHull (qcommon/cmodel.c), and one surface
@@ -222,6 +222,8 @@ TEST_F(kingpinEngine, openLevel)
     for (const kingpin::ibsp_limit_t &limit : kingpin::ibsp_limits()) {
         compiler_limits[limit.lump] = limit.limit;
     }
+    // left out: the engine's table holds the lighting from a later commit
+    compiler_limits.erase(Q2_LUMP_LIGHTING);
     ASSERT_EQ(compiler_limits.size(), engine_limits.size());
     for (const auto &[lump, limit] : compiler_limits) {
         ASSERT_TRUE(engine_limits.contains(lump)) << lump;
