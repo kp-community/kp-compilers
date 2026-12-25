@@ -217,7 +217,11 @@ lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
             }
             rs.pushRay(i, point, dir / dist, dist);
         }
+        if (!rs.numPushedRays()) {
+            continue;
+        }
         rs.tracePushedRaysOcclusion(lightsurf.modelinfo, CHANNEL_MASK_DEFAULT);
+        bool any_seen = false;
         for (size_t j = 0; j < rs.numPushedRays(); j++) {
             if (rs.getPushedRayOccluded(j)) {
                 continue;
@@ -229,8 +233,11 @@ lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
             lightmap->samples[i].color += *sky_level;
             lightmap->bounce_color += *sky_level;
             seen[i] = true;
+            any_seen = true;
         }
-        std::erase_if(waiting, [](int i) { return seen[i]; });
+        if (any_seen) {
+            std::erase_if(waiting, [](int i) { return seen[i]; });
+        }
     }
     return lightmap;
 }
