@@ -743,8 +743,10 @@ static void FindModelInfo(const mbsp_t *bsp)
         std::string modelname = fmt::format("*{}", i);
 
         const entdict_t *entdict = FindEntDictWithKeyPair("model", modelname);
-        if (entdict == nullptr)
-            FError("Couldn't find entity for model {}.\n", modelname);
+        if (entdict == nullptr) {
+            logging::print("WARNING: Couldn't find entity for model {}, lit as an entity without keys.\n", modelname);
+            continue;
+        }
 
         // apply settings
         info->set_settings(*entdict, settings::source::MAP);
