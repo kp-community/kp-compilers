@@ -18,7 +18,7 @@
 */
 
 // Kingpin's fine lightmaps (upstream's DECOUPLED_LM): the luxel size from the worldspawn key _world_units_per_luxel or
-// the option, and its bounds.
+// the option, and its bounds; and the options that would leave a face without its 16-unit lightmap, refused.
 
 #include <light/arghrad.hh>
 
@@ -29,18 +29,23 @@
 #include <common/gamedef_kingpin.hh>
 #include <common/log.hh>
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <locale>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
+#include <vector>
 
 namespace
 {
 // the smallest luxel size: a 4-unit luxel gives a face 16 times the luxels of its 16-unit lightmap, as much compile
 // time and memory as a map should take
 constexpr double min_luxel_size = 4;
-// the largest: faces are subdivided at 240 texels, so nothing gets coarser above 128 units
+// the largest: faces are subdivided at 240 texels, so little gets coarser above it (a 240-unit face has 3 luxels at
+// 128 units, 2 at 256)
 constexpr double max_luxel_size = 128;
 // the map's luxel size when only faces carry one (upstream's light uses a face's own size only beside a map-wide
 // one): the 16-unit lightmap's
@@ -62,6 +67,64 @@ std::optional<double> number(const std::string &value)
     }
     return v;
 }
+
+// the most styles a face record holds
+constexpr int32_t max_face_styles = 4;
+
+// Kingpin's engines read each lit face's 16-unit lightmap at its lightofs. The options that write another lightmap
+// there, or none, are refused on the command line; a worldspawn key that sets one is ignored with a warning (the
+// function options lit2 and bspxonly keep no source: their worldspawn key wins over the option)
+void keep_16_unit_lightmaps()
+{
+    settings::setting_base *const options[] = {&light_options.lightmap_scale, &light_options.lmshift,
+        &light_options.novanilla, &light_options.bspxonly, &light_options.lit2, &light_options.facestyles};
+    entdict_t &world = WorldEnt();
+    std::vector<std::string> keys;
+    for (const auto &[key, value] : world) {
+        if (std::ranges::find(options, light_options.find_setting(key)) != std::end(options)) {
+            keys.push_back(key);
+        }
+    }
+    std::set<const settings::setting_base *> from_map;
+    for (const std::string &key : keys) {
+        logging::print("WARNING: worldspawn \"{}\" ignored: Kingpin reads a 16-unit lightmap at each face\n", key);
+        from_map.insert(light_options.find_setting(key));
+        // light reads the lightmap scale from the worldspawn itself
+        if (light_options.find_setting(key) == &light_options.lightmap_scale) {
+            world.remove(key);
+        }
+    }
+    for (settings::setting_base *option : options) {
+        if (option->get_source() == settings::source::MAP) {
+            option->reset();
+        }
+    }
+    if (from_map.contains(&light_options.lit2)) {
+        light_options.write_litfile &= ~bitflags<lightfile_t>(lightfile_t::lit2);
+    }
+    if (from_map.contains(&light_options.bspxonly)) {
+        light_options.write_litfile &= ~bitflags<lightfile_t>(lightfile_t::bspx);
+        light_options.write_luxfile &= ~bitflags<luxfile_t>(luxfile_t::bspx);
+    }
+
+    constexpr settings::source command_line = settings::source::COMMANDLINE;
+    const char *refused = nullptr;
+    if (light_options.lightmap_scale.get_source() == command_line) {
+        refused = "-lightmap_scale";
+    } else if (light_options.lmshift.get_source() == command_line) {
+        refused = "-lmshift";
+    } else if (light_options.novanilla.get_source() == command_line) {
+        refused = "-novanilla (or -bspxonly)";
+    } else if (light_options.write_litfile & lightfile_t::lit2) {
+        refused = "-lit2";
+    } else if (light_options.facestyles.get_source() == command_line &&
+               light_options.facestyles.value() > max_face_styles) {
+        refused = "-facestyles above 4";
+    }
+    if (refused) {
+        FError("{} is refused: Kingpin reads a 16-unit lightmap at each face", refused);
+    }
+}
 } // namespace
 
 namespace kingpin
@@ -71,6 +134,8 @@ void lightmap_defaults(const mbsp_t *bsp)
     if (bsp->loadversion->game != &gamedef_kingpin) {
         return;
     }
+    keep_16_unit_lightmaps();
+
     constexpr const char *key = "_world_units_per_luxel";
     settings::setting_scalar &size = light_options.world_units_per_luxel;
     if (size.get_source() == settings::source::COMMANDLINE) {
@@ -82,8 +147,13 @@ void lightmap_defaults(const mbsp_t *bsp)
         // read again, strictly
         size.reset();
     }
-
     const entdict_t &world = WorldEnt();
+    for (const auto &[name, value] : world) {
+        if (name != key && light_options.find_setting(name) == &size) {
+            logging::print("WARNING: worldspawn \"{}\" ignored: the key is \"{}\"\n", name, key);
+        }
+    }
+
     if (world.has(key)) {
         // kpc-bsp's copy of the worldspawn size on the faces is taken off: they take the map-wide size, an option's
         // included

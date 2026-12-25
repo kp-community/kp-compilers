@@ -26,6 +26,8 @@
 #include <common/bspxfile.hh>
 #include <common/bsputils.hh>
 
+#include <gmock/gmock.h>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -110,13 +112,19 @@ static kingpin_compiled_t light_text(
     return KingpinLight(map, light_args);
 }
 
+// the text of a map in testmaps/kingpin
+static std::string map_text(const std::string &name)
+{
+    std::ifstream f(KingpinMapsDir() / name);
+    std::stringstream text;
+    text << f.rdbuf();
+    return text.str();
+}
+
 // kp_light_fine.map's text without its worldspawn _world_units_per_luxel
 static std::string fine_map_without_key()
 {
-    std::ifstream f(KingpinMapsDir() / "kp_light_fine.map");
-    std::stringstream text;
-    text << f.rdbuf();
-    std::string map = text.str();
+    std::string map = map_text("kp_light_fine.map");
     const std::string key = "\"_world_units_per_luxel\" \"8\"\n";
     const size_t at = map.find(key);
     EXPECT_NE(at, std::string::npos);
@@ -325,11 +333,79 @@ TEST_F(kingpinLightmaps, badWorldspawnSize)
     EXPECT_FALSE(KingpinBspx(bsp).contains("DECOUPLED_LM"));
 }
 
+// the worldspawn key without the underscore is ignored with a warning naming the key
+TEST_F(kingpinLightmaps, worldspawnSpelling)
+{
+    const auto [bsp, data] =
+        light_text("world_spelling.map", with_worldspawn_keys(KingpinRoomMap({}), "\"world_units_per_luxel\" \"8\"\n"));
+    EXPECT_EQ(
+        KingpinLogCount("WARNING: worldspawn \"world_units_per_luxel\" ignored: the key is \"_world_units_per_luxel\""),
+        1);
+    EXPECT_FALSE(KingpinBspx(bsp).contains("DECOUPLED_LM"));
+}
+
 TEST_F(kingpinLightmaps, badOption)
 {
-    for (const char *size : {"2", "200", "nan"}) {
+    for (const char *size : {"2", "200"}) {
         SCOPED_TRACE(size);
-        EXPECT_THROW(KingpinLight("kp_light_room.map", {"-world_units_per_luxel", size}), std::exception);
+        EXPECT_THAT([&] { KingpinLight("kp_light_room.map", {"-world_units_per_luxel", size}); },
+            testing::ThrowsMessage<std::exception>(testing::HasSubstr(
+                fmt::format("-world_units_per_luxel needs a size from 4 to 128 units, not {}", size))));
+    }
+    EXPECT_THROW(KingpinLight("kp_light_room.map", {"-world_units_per_luxel", "nan"}), std::exception);
+}
+
+// the options that leave a face without its 16-unit lightmap are refused, each naming itself; -facestyles 4 and the
+// HDR copies are not
+TEST_F(kingpinLightmaps, refusedOptions)
+{
+    for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{{"-lightmap_scale", "8"},
+             {"-lmshift", "3"}, {"-novanilla"}, {"-bspxonly"}, {"-lit2"}, {"-facestyles", "8"}}) {
+        SCOPED_TRACE(args[0]);
+        EXPECT_THAT([&] { KingpinLight("kp_light_room.map", args); },
+            testing::ThrowsMessage<std::exception>(testing::AllOf(
+                testing::HasSubstr(args[0]), testing::HasSubstr("Kingpin reads a 16-unit lightmap at each face"))));
+    }
+    for (const std::vector<std::string> &args :
+        std::vector<std::vector<std::string>>{{"-facestyles", "4"}, {"-hdr"}, {"-bspxhdr"}}) {
+        SCOPED_TRACE(args[0]);
+        EXPECT_NO_THROW(KingpinLight("kp_light_room.map", args));
+    }
+}
+
+// a worldspawn key that sets one of those options is ignored with one warning: with fine lightmaps of 8 units, every
+// face gets the 16-unit lightmap of the run without the key, and no LMSHIFT, RGBLIGHTING, LIGHTINGDIR or .lit file
+// is written
+TEST_F(kingpinLightmaps, ignoredKeys)
+{
+    const mbsp_t plain = KingpinLight("kp_light_room.map", {"-world_units_per_luxel", "8"}).data;
+    const std::string room = map_text("kp_light_room.map");
+    size_t warnings = 0;
+    for (const auto &[key, value] :
+        std::vector<std::pair<std::string, std::string>>{{"_lightmap_scale", "8"}, {"lightmap_scale", "8"},
+            {"_lmshift", "3"}, {"_novanilla", "1"}, {"_bspxonly", "1"}, {"_lit2", "1"}, {"_facestyles", "8"}}) {
+        SCOPED_TRACE(key);
+        const auto [bsp, data] = light_text("room" + key + ".map",
+            with_worldspawn_keys(room, fmt::format("\"{}\" \"{}\"\n", key, value)), {"-world_units_per_luxel", "8"});
+        EXPECT_EQ(KingpinLogCount(fmt::format("WARNING: worldspawn \"{}\" ignored: Kingpin reads", key)), 1);
+        EXPECT_EQ(KingpinLogCount("WARNING: worldspawn \""), ++warnings);
+        const bspxentries_t bspx = KingpinBspx(bsp);
+        EXPECT_FALSE(bspx.contains("LMSHIFT") || bspx.contains("RGBLIGHTING") || bspx.contains("LIGHTINGDIR"));
+        EXPECT_FALSE(fs::exists(fs::path(bsp).replace_extension("lit")));
+        ASSERT_EQ(data.dfaces.size(), plain.dfaces.size());
+        for (size_t i = 0; i < plain.dfaces.size(); i++) {
+            const mface_t &a = plain.dfaces[i], &b = data.dfaces[i];
+            if (a.lightofs < 0) {
+                continue;
+            }
+            ASSERT_EQ(style_count(b), style_count(a)) << i;
+            const size_t bytes = 3 * block_luxels(plain, a);
+            ASSERT_GE(b.lightofs, 0) << i;
+            ASSERT_LE(size_t(b.lightofs) + bytes, data.dlightdata.size()) << i;
+            EXPECT_TRUE(std::equal(plain.dlightdata.begin() + a.lightofs, plain.dlightdata.begin() + a.lightofs + bytes,
+                data.dlightdata.begin() + b.lightofs))
+                << i;
+        }
     }
 }
 
@@ -377,10 +453,4 @@ TEST_F(kingpinLightmaps, lmshiftBounded)
         }
         EXPECT_EQ(total, data.dlightdata.size());
     }
-}
-
-TEST_F(kingpinLightmaps, lmshiftOption)
-{
-    KingpinLight("kp_light_room.map", {"-lmshift", "200"});
-    EXPECT_EQ(KingpinLogCount("WARNING: LMSHIFT lump ignored: it needs one shift from 0 to 30 per face"), 1);
 }
