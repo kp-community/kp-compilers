@@ -60,8 +60,9 @@ void check_sun(const mbsp_t *bsp);
 // face's. With it the faces emit from pieces of the sky light's own size (sky_light_points, sky_light_style).
 // With worldspawn _sun_ambient's level (not all zero) sun_ambient also lights what sees a 64-unit piece (observed
 // from the original tools' output; the sun warning). Too many pieces, or a face that is not finite: no pieces for
-// that purpose, with a warning (_sun_ambient ignored; the sky's light from each face's centre). Nothing for other
-// games.
+// that purpose, with a warning; each lit sky face then lights from its centre, upstream's way, at its own value and
+// surflightskyscale (a value in place of the faces' is not applied; a failed _sun_ambient cut leaves the level out
+// and the sky lit, whatever sky_value says). Nothing for other games.
 void sky_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level, std::optional<float> sky_value);
 // MakeSurfaceLight, for a new surface light: a lit sky face cut by sky_pieces emits from its pieces' centres, those
 // inside a brush left out but counted (light's points and points_before_culling); returns whether it did. False,
