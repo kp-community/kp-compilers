@@ -141,6 +141,11 @@ of the same colours (`_sunlight_color`, `sun_color`, `sunlight_color`, `sun2_col
 beside `_sun_color` or `_sun2_color` they are ignored, with a note. A colour given on the command line is used as given;
 a zero colour, or one with a negative channel, is ignored with a warning.
 
+A light entity's `_color` is a hue, in both modes, as the original light reads it: it is scaled so its brightest
+channel is full, so any grey is the same as no colour and `"1 0.5 0.25"` keeps the light's full strength in red with
+half in green and a quarter in blue. Use `light` to dim a light, not its colour. A zero colour, or one with a negative
+channel, is ignored with a warning. The 0-1 `_color` `kpc-bsp` writes for the game is unchanged.
+
 Sunlight through a sky opening lights the opening's outline. The original lit about 96 units beyond it on every side;
 enlarge the opening or raise `_sun_light` for that look, and use `_sunlight_penumbra` for a soft edge. `-classic`
 lights each luxel from one sample, as the original did without `-extra`; a shadow edge that lies exactly on the luxel
