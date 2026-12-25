@@ -38,27 +38,37 @@
 // | _minlight (worldspawn)                           | added to every luxel, as light; kpc-bsp's copy undone        |
 // | _ambient, _minlight beside light, _minlight      | ignored with a warning                                       |
 // |   beside _ambient (worldspawn)                   |                                                              |
-// | _sun_surface, _sky_surface (worldspawn)          | upstream's red green blue form; other forms noted, ignored   |
+// | _sun_surface, _sky_surface (worldspawn)          | the lit sky faces' own light, with the sun keys and          |
+// |                                                  |   _sun_ambient: absent, off beside a sun key or              |
+// |                                                  |   _sun_ambient, else at each face's value; one number, at    |
+// |                                                  |   that value in place of each face's beside a sun key, else  |
+// |                                                  |   off; red green blue, on in that hue (a grey or zero colour |
+// |                                                  |   white), at each face's value when no number is above 1,    |
+// |                                                  |   else at the largest. Other forms noted, ignored            |
 // | _sun_ambient (worldspawn)                        | a flat level, the key's value in luxel bytes, on what sees a |
-// |                                                  |   lit sky face, in place of the sky faces' own light; number |
-// |                                                  |   or red green blue                                          |
+// |                                                  |   lit sky face, beside the sky faces' own light as           |
+// |                                                  |   _sun_surface has it; number or red green blue              |
 // | _sky_ambient (worldspawn)                        | noted, ignored                                               |
-// | _sun, _sun_target (worldspawn)                   | the sun straight down, whatever the value; direction keys    |
-// |                                                  |   beside it are ignored with a note                          |
+// | _sun, _sun_target (worldspawn)                   | names an entity by its targetname: the sun shines from the   |
+// |                                                  |   last light whose target is that name toward the first      |
+// |                                                  |   entity of that name; straight down when nothing aims it.   |
+// |                                                  |   Direction keys beside it are ignored with a note           |
 // | _sun_angle, _sun_mangle, _sun_vector             | the sun along that direction, without a target key           |
 // |   (worldspawn)                                   |                                                              |
 // | _sun_light (worldspawn)                          | the sun's strength; absent or 0: 200. No sun without a       |
 // |                                                  |   target or a direction key                                  |
-// | _sun2, _sun2_target (worldspawn)                 | the second sun straight down, as _sun; never a brightness    |
+// | _sun2, _sun2_target (worldspawn)                 | the second sun, aimed as _sun; never a brightness            |
 // | sun2_mangle, _sun2_angle, _sun2_vector           | the second sun along that direction, without a target key    |
 // |   (worldspawn)                                   |                                                              |
 // | sun2, _sun2_light (worldspawn)                   | the second sun's strength, as _sun_light                     |
-// | sun2_color, _sun2_color (worldspawn)             | upstream's second sun's colour                               |
-// | _sun3, _sun4, _sun3_target, _sun4_target         | each adds 200 to a second sun that is straight down or       |
-// |   (worldspawn)                                   |   absent (which it makes straight down) and not coloured;    |
-// |                                                  |   otherwise ignored with a warning                           |
-// | a sun's strength or direction on the command     | wins over these keys, as over any map key                    |
-// |   line                                           |                                                              |
+// | sun_color, _sun_color, sun2_color, _sun2_color   | the suns' colours, scaled to unit length (any grey, white    |
+// |   (worldspawn)                                   |   included, 0.577 of no colour); a zero colour, or one with  |
+// |                                                  |   a channel below 0, ignored with a warning                  |
+// | _sun3, _sun3_target; _sun4, _sun4_target         | a third and a fourth sun, white, aimed as _sun; one sun when |
+// |   (worldspawn)                                   |   a key and its _target form are both present                |
+// | _sun3_light, _sun4_light (worldspawn)            | their strengths, as _sun_light                               |
+// | a sun's strength or direction on the command     | wins over these keys, as over any map key (the third and     |
+// |   line                                           |   fourth suns have none)                                     |
 // | dist, range, gamma, anglescale, maxlight, dirt,  | the same as upstream's                                       |
 // |   bounce, phong (worldspawn)                     |                                                              |
 
@@ -72,6 +82,7 @@
 #include <common/log.hh>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <locale>
@@ -88,10 +99,19 @@ static const std::set<std::string> light_keys{"_fade", "_falloff", "_distance", 
 // the worldspawn keys Kingpin reads besides upstream's worldspawn settings
 static const std::set<std::string> worldspawn_keys{"_ambient", "_sun", "_sun_target", "_sun_vector", "_sun_ambient",
     "_sky_ambient", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2_target", "_sun2_light", "_sun2_angle",
-    "_sun2_vector", "_sun3", "_sun4", "_sun3_target", "_sun4_target", "classname"};
-// the worldspawn keys that each cast one more sun, straight down at the default strength (observed from the original
-// tools' output)
-static const std::set<std::string> further_suns{"_sun3", "_sun4", "_sun3_target", "_sun4_target"};
+    "_sun2_vector", "_sun3", "_sun4", "_sun3_target", "_sun4_target", "_sun3_light", "_sun4_light", "classname"};
+// the third and fourth suns: the target keys that cast each (the first present) and its strength key (observed from
+// the original tools' output)
+static constexpr std::array<std::array<const char *, 3>, 2> further_suns{
+    {{"_sun3", "_sun3_target", "_sun3_light"}, {"_sun4", "_sun4_target", "_sun4_light"}}};
+// the worldspawn keys that turn the lit sky faces' own light off, or with a one-number _sun_surface give it that
+// value; _sun_light alone among them (observed from the original tools' output; the second sun's other keys and the
+// further suns by analogy)
+static const std::set<std::string> sun_keys{"_sun_light", "_sun_angle", "_sun_mangle", "_sun_vector", "_sun",
+    "_sun_target", "_sun2", "_sun2_target", "_sun2_light", "_sun2_angle", "_sun2_vector", "_sun3", "_sun4",
+    "_sun3_target", "_sun4_target"};
+// the largest number _sun_surface takes
+static constexpr double max_sky_surface = 1'000'000;
 // the strength of a sun without its strength key, or with 0 there (observed from the original tools' output)
 static constexpr float default_sun_light = 200;
 // keys not supported yet, noted once
@@ -125,10 +145,11 @@ static std::string lower(std::string s)
     return s;
 }
 
-// the mangle (yaw pitch roll) pointing along v, if v is not zero
+// the mangle (yaw pitch roll) pointing along v, if its length is finite and not zero
 static std::optional<qvec3f> mangle_toward(const qvec3d &v)
 {
-    if (qv::length(v) == 0) {
+    const double length = qv::length(v);
+    if (!std::isfinite(length) || length == 0) {
         return std::nullopt;
     }
     return qv::mangle_from_vec(qvec3f(qv::normalize(v)));
@@ -210,7 +231,8 @@ static void check_keys()
             if ((world && worldspawn_noted.contains(key)) || (light && light_noted.contains(key)) ||
                 (!world && !light && entdict.get("model").starts_with("*") && bmodel_noted.contains(key)) ||
                 (world && key.starts_with("_sun") && key.size() > 4 && key[4] >= '3' && key[4] <= '9' &&
-                    !further_suns.contains(key))) {
+                    std::none_of(further_suns.begin(), further_suns.end(),
+                        [&](const auto &keys) { return std::find(keys.begin(), keys.end(), key) != keys.end(); }))) {
                 noted[{key, on}]++;
             } else if (key != low && ((world && !known_worldspawn_key(key) && known_worldspawn_key(low)) ||
                                          (light && !known_light_key(probe, key) && known_light_key(probe, low)))) {
@@ -236,43 +258,152 @@ static void reset_map_value(settings::setting_base &setting)
     }
 }
 
-// the sun target casts shines straight down, whatever target names; the note names the keys beside it that set
-// direction (upstream's names and extra), which are ignored (observed from the original tools' output)
-static void aim_down(const entdict_t &world, const std::string &target, settings::setting_mangle &direction,
-    std::initializer_list<std::string_view> extra)
+// an entity's origin, if it is three finite numbers
+static std::optional<qvec3d> origin(const entdict_t &entdict)
 {
-    std::string ignored;
-    for (const auto &[key, value] : world) {
-        if (light_options.find_setting(key) == &direction ||
-            std::find(extra.begin(), extra.end(), key) != extra.end()) {
-            ignored += " \"" + key + "\"";
-        }
+    qvec3f v;
+    if (entdict.get_vector("origin", v) != 3 ||
+        !std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); })) {
+        return std::nullopt;
     }
-    direction.set_value({0, -90, 0}, settings::source::MAP);
-    logging::print("worldspawn \"{}\" casts a sun straight down, whatever it names; aim a sun with a direction key "
-                   "without it{}\n",
-        target, ignored.empty() ? "" : "; ignored beside it:" + ignored);
+    return qvec3d(v);
 }
 
-// a sun shines only with a target key (the first of targets present), which aims it straight down, or a direction
-// key; without its strength, or with 0 there, it has the default strength (observed from the original tools'
-// output). Returns whether it shines
-static bool cast_sun(const entdict_t &world, std::initializer_list<const char *> targets,
+// the direction (yaw pitch roll) of the sun that worldspawn key target casts: from the last light whose target is the
+// key's value toward the first entity whose targetname is that value (nothing followed further); straight down when
+// either is missing or their origins are not finite or are equal (observed from the original tools' output). The note
+// says which, and names ignored, the direction keys beside it
+static qvec3f aim(const entdict_t &world, const std::string &target, const std::string &ignored)
+{
+    const std::string &name = world.get(target);
+    const entdict_t *named = nullptr, *light = nullptr;
+    for (const entdict_t &entdict : GetEntdicts()) {
+        if (!named && entdict.has("targetname") && entdict.get("targetname") == name) {
+            named = &entdict;
+        }
+        if (is_light(entdict) && entdict.has("target") && entdict.get("target") == name) {
+            light = &entdict;
+        }
+    }
+    std::optional<qvec3f> mangle;
+    if (named && light) {
+        const auto from = origin(*light), to = origin(*named);
+        if (from && to) {
+            mangle = mangle_toward(*to - *from);
+        }
+    }
+    const std::string beside = ignored.empty() ? "" : "; ignored beside it:" + ignored;
+    if (!mangle) {
+        logging::print("worldspawn \"{}\" \"{}\": no light aims it at an entity of that name; the sun shines straight "
+                       "down{}\n",
+            target, name, beside);
+        return {0, -90, 0};
+    }
+    logging::print(
+        "worldspawn \"{}\" \"{}\": the sun shines from the light that targets it, yaw {:.1f} pitch {:.1f}{}\n", target,
+        name, std::fmod((*mangle)[0] + 360, 360), (*mangle)[1], beside);
+    return *mangle;
+}
+
+// a sun's colour from the map scaled to unit length, so any grey, white included, is 0.577 of no colour (observed from
+// the original tools' output); a colour from the command line is taken as given. A colour that is zero, not finite or
+// has a channel below 0 is ignored with a warning
+static void unit_length(const entdict_t &world, settings::setting_color &colour)
+{
+    if (colour.get_source() != settings::source::MAP) {
+        return;
+    }
+    const qvec3f c = colour.value();
+    const float length = qv::length(c);
+    if (std::isfinite(length) && length > 0 && std::all_of(c.begin(), c.end(), [](float x) { return x >= 0; })) {
+        colour.set_value(c / length, settings::source::MAP);
+        return;
+    }
+    for (const auto &[key, value] : world) {
+        if (light_options.find_setting(key) == &colour) {
+            warn_worldspawn(key, value);
+        }
+    }
+    colour.reset();
+}
+
+// a sun shines only with a target key (the first of targets present), which aims it, or a direction key; without its
+// strength, or with 0 there, it has the default strength (observed from the original tools' output). The direction
+// keys beside a target key (upstream's names and extra) are ignored
+static void cast_sun(const entdict_t &world, std::initializer_list<const char *> targets,
     settings::setting_mangle &direction, std::initializer_list<std::string_view> extra,
     settings::setting_scalar &strength)
 {
     const auto target = std::find_if(targets.begin(), targets.end(), [&](const char *key) { return world.has(key); });
     if (target != targets.end()) {
-        aim_down(world, *target, direction, extra);
+        std::string ignored;
+        for (const auto &[key, value] : world) {
+            if (light_options.find_setting(key) == &direction ||
+                std::find(extra.begin(), extra.end(), key) != extra.end()) {
+                ignored += " \"" + key + "\"";
+            }
+        }
+        direction.set_value(aim(world, *target, ignored), settings::source::MAP);
     } else if (!direction.is_changed()) {
         // upstream's straight-down default does not apply
         reset_map_value(strength);
-        return false;
+        return;
     }
     if (strength.get_source() != settings::source::COMMANDLINE && strength.value() == 0) {
         strength.set_value(default_sun_light, settings::source::MAP);
     }
-    return true;
+}
+
+// one more white sun along mangle at strength, with the fields upstream's AddSun gives a worldspawn sun: its
+// direction normalised twice (SetupSun, then AddSun), dirt from sunlight_dirt (1 on, -1 off, else dirt), the map's
+// anglescale, style 0, no sun texture
+static void add_sun(const qvec3f &mangle, float strength)
+{
+    sun_t &sun = GetSuns().emplace_back();
+    sun.sunvec = qv::normalize(qv::normalize(qv::vec_from_mangle(mangle))) * -16384;
+    sun.sunlight = strength;
+    sun.sunlight_color = {255, 255, 255};
+    const int dirt = light_options.sunlight_dirt.value();
+    sun.dirt = dirt == 1 || (dirt != -1 && light_options.dirt.value());
+    sun.anglescale = light_options.global_anglescale.value();
+    sun.style = 0;
+    sun.suntexture_value = nullptr;
+}
+
+// the lit sky faces' own light, from _sun_surface (or _sky_surface), the sun keys and whether there is a _sun_ambient
+// level: none (off), 0 (each face's own value) or a value in place of each face's (observed from the original tools'
+// output). Without the key: off beside a sun key or a level, else 0. One number: that value beside a sun key, else
+// (and for 0) off. Three numbers: on whatever is beside them, in their hue (the MAP value of sky_surface, brightest
+// channel to full, a grey or zero colour white), at 0 when none is above 1, else at the largest. Any other form (not
+// one or three numbers from 0 to max_sky_surface) is noted and the key ignored
+static std::optional<float> sky_value(const entdict_t &world, bool level)
+{
+    const bool sun =
+        std::any_of(sun_keys.begin(), sun_keys.end(), [&](const std::string &key) { return world.has(key); });
+    const char *key = world.has("_sun_surface") ? "_sun_surface" : world.has("_sky_surface") ? "_sky_surface" : nullptr;
+    std::optional<std::vector<double>> v;
+    if (key) {
+        v = numbers(world.get(key));
+        if (!v || (v->size() != 1 && v->size() != 3) ||
+            std::any_of(v->begin(), v->end(), [](double x) { return x < 0 || x > max_sky_surface; })) {
+            logging::print(
+                "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, world.get(key));
+            v.reset();
+        }
+    }
+    if (!v || v->size() == 1) {
+        reset_map_value(light_options.sky_surface);
+    }
+    if (!v) {
+        return sun || level ? std::nullopt : std::optional<float>(0.f);
+    }
+    if (v->size() == 1) {
+        return sun && v->at(0) > 0 ? std::optional<float>(static_cast<float>(v->at(0))) : std::nullopt;
+    }
+    const qvec3f colour(static_cast<float>(v->at(0)), static_cast<float>(v->at(1)), static_cast<float>(v->at(2)));
+    const float most = qv::max(colour);
+    light_options.sky_surface.set_value(most > 0 ? colour / most : qvec3f(1, 1, 1), settings::source::MAP);
+    return most > 1 ? most : 0.f;
 }
 
 void light_worldspawn(const mbsp_t *bsp)
@@ -345,12 +476,6 @@ void light_worldspawn(const mbsp_t *bsp)
                 settings::setting_error::NONE) {
                 warn_worldspawn(key, value);
             }
-        } else if (key == "_sun_surface" || key == "_sky_surface") {
-            if (const auto v = numbers(value); !v || v->size() != 3) {
-                logging::print(
-                    "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, value);
-                reset_map_value(light_options.sky_surface);
-            }
         } else if (key == "_sun_vector" || key == "_sun2_vector") {
             const auto v = numbers(value);
             const auto mangle = v && v->size() == 3 ? mangle_toward({v->at(0), v->at(1), v->at(2)}) : std::nullopt;
@@ -363,37 +488,35 @@ void light_worldspawn(const mbsp_t *bsp)
         }
     }
 
+    unit_length(world, light_options.sunlight_color);
+    unit_length(world, light_options.sun2_color);
     cast_sun(world, {"_sun", "_sun_target"}, light_options.sunvec, {"_sun_vector"}, light_options.sunlight);
-    const bool second = cast_sun(
+    cast_sun(
         world, {"_sun2", "_sun2_target"}, light_options.sun2vec, {"_sun2_angle", "_sun2_vector"}, light_options.sun2);
 
-    // the further suns are white and straight down: they add to the second sun when it is too, or absent
-    std::string further;
-    float added = 0;
-    for (const auto &[key, value] : world) {
-        if (further_suns.contains(key)) {
-            further += " \"" + key + "\"";
-            added += default_sun_light;
-        }
-    }
-    if (added > 0) {
-        if ((!second || world.has("_sun2") || world.has("_sun2_target")) && !light_options.sun2_color.is_changed()) {
-            light_options.sun2vec.set_value({0, -90, 0}, settings::source::MAP);
-            light_options.sun2.set_value(light_options.sun2.value() + added, settings::source::MAP);
-            logging::print(
-                "worldspawn{}: each adds a sun straight down at {} to the second sun\n", further, default_sun_light);
-        } else {
-            logging::print("WARNING: worldspawn{} ignored: a further sun adds only to a second sun that is straight "
-                           "down or absent, and not coloured\n",
-                further);
-        }
-    }
-
     light_defaults(bsp);
-    // with _sun_ambient (an all-zero level is no key) the lit sky faces give no light of their own; else each lights
-    // at its own value
-    const bool ambient = level && *level != qvec3f{};
-    sky_pieces(bsp, level, ambient ? std::nullopt : std::optional<float>(0.f));
+
+    // the third and fourth suns join upstream's list of suns, which it lights as it lights its own, after
+    // light_defaults has set the dirt and anglescale they take
+    for (const auto &[plain_key, target_key, strength_key] : further_suns) {
+        const char *target = world.has(plain_key) ? plain_key : world.has(target_key) ? target_key : nullptr;
+        if (!target) {
+            continue;
+        }
+        float strength = default_sun_light;
+        if (world.has(strength_key)) {
+            const auto v = numbers(world.get(strength_key));
+            if (v && v->size() == 1) {
+                strength = v->at(0) == 0 ? default_sun_light : static_cast<float>(v->at(0));
+            } else {
+                warn_worldspawn(strength_key, world.get(strength_key));
+            }
+        }
+        add_sun(aim(world, target, {}), strength);
+        check_sun(bsp);
+    }
+    // an all-zero _sun_ambient is no level
+    sky_pieces(bsp, level, sky_value(world, level && *level != qvec3f{}));
 }
 
 static void warn_light(const light_t &light, const std::string &key, const std::string &value)
