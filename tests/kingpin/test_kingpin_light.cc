@@ -624,6 +624,43 @@ TEST_F(kingpinLight, sunAmbientShadows)
         }
     }
     EXPECT_GT(n, 0);
+
+    // the same pillar as a world brush: those faces see the window only past their own plane, and get nothing
+    const std::string world_pillar = "{\n\"classname\" \"func_group\"\n" +
+                                     KingpinBox({224, 160, 0}, {256, 192, 192}, "kpc/wall 0 0 0 1 1 0 0 0") + "}\n";
+    const auto world = style0_luxels(KingpinLightText(
+        "world_pillar.map", sky_window_map(sun_ambient_key("20"), false, world_pillar), {"-bounce", "0"})
+            .data);
+    size_t away = 0;
+    for (const luxel_t &l : world) {
+        const bool plus_x = l.normal == qvec3d{1, 0, 0} && l.pos[0] == 256 && 160 <= l.pos[1] && l.pos[1] <= 192;
+        const bool minus_y = l.normal == qvec3d{0, -1, 0} && l.pos[1] == 160 && 224 <= l.pos[0] && l.pos[0] <= 256;
+        if ((plus_x || minus_y) && l.pos[2] <= 192) {
+            EXPECT_NEAR(l.color[0], 0, 1) << l.pos;
+            away++;
+        }
+    }
+    EXPECT_GT(away, 0);
+}
+
+// arm 2's west wall (x 384, facing +x) sees the window only past its own plane: the column at the corner (y 256) keeps
+// at most the half of its samples on the lit side of the corner
+TEST_F(kingpinLight, sunAmbientCorner)
+{
+    for (const auto &[args, most] : {std::pair{std::vector<std::string>{"-bounce", "0"}, 10.0},
+             std::pair{std::vector<std::string>{"-classic", "-bounce", "0"}, 0.0}}) {
+        const auto luxels = style0_luxels(KingpinLightText(
+            args.size() == 2 ? "corner.map" : "corner_classic.map", sky_window_map(sun_ambient_key("20"), false), args)
+                .data);
+        size_t n = 0;
+        for (const luxel_t &l : luxels) {
+            if (l.normal == qvec3d{1, 0, 0} && l.pos[0] == 384 && l.pos[1] == 256) {
+                EXPECT_LE(l.color[0], most + 1) << args.front() << ' ' << l.pos;
+                n++;
+            }
+        }
+        EXPECT_GT(n, 0);
+    }
 }
 
 // an all-zero key is no level: the sky keeps its own light (observed from the original tools' output)
