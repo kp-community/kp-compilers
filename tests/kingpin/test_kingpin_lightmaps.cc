@@ -533,8 +533,7 @@ TEST_F(kingpinLightmaps, degenerateAxesFlat)
         }
         return pooled_tone(lit, faces);
     };
-    const std::string count_line =
-        " faces with texture axes that span no volume with their normal have a flat lightmap";
+    const std::string count_line = " faces with texture axes light cannot use have a flat lightmap";
     size_t warnings = 0;
     size_t runs = 0;
     for (const std::vector<std::string> &extra :

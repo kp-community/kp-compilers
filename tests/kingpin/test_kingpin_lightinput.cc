@@ -81,10 +81,10 @@ TEST_F(kingpinLightInput, unnamedBrushModel)
 }
 
 // texture axes that nearly span no volume with a face's normal: a face where the axes' normal meets the face's at a
-// cosine below 1e-4 (qbsp's projection test) is left without a lightmap, with and without fine lightmaps; one at 1e-3
-// is lit; one whose s and t are nearly parallel passes the test with an inverse beyond 1e19, and kpc-light still
-// returns 0; the rest of the map is lit
-TEST_F(kingpinLightInput, nearDegenerateAxesUnlit)
+// cosine below 1e-4 (qbsp's projection test) is not lit by light and gets a flat lightmap (style 0, one value), with
+// and without fine lightmaps (its record stays at -1); one at 1e-3 is lit; one whose s and t are nearly parallel
+// passes the test with an inverse beyond 1e19, and kpc-light still returns 0; the rest of the map is lit
+TEST_F(kingpinLightInput, nearDegenerateAxesFlat)
 {
     auto [bsp, data] = KingpinCompileText("near_degenerate_axes.map",
         KingpinRoomMap(KingpinBox({32, 192, 0}, {160, 320, 64}, "kpc/floor 3 5 0 1 1 0 0 0") +
@@ -114,35 +114,47 @@ TEST_F(kingpinLightInput, nearDegenerateAxesUnlit)
     WriteBSPFile(bsp, &bspdata);
 
     size_t warnings = 0;
+    size_t runs = 0;
     for (const std::vector<std::string> &extra :
         std::vector<std::vector<std::string>>{{}, {"-world_units_per_luxel", "8"}}) {
         SCOPED_TRACE(extra.size());
         EXPECT_EQ(light(bsp, extra), 0);
         const mbsp_t lit = KingpinLoad(bsp);
         const bspxentries_t bspx = KingpinBspx(bsp);
-        size_t unlit = 0;
+        const std::vector<std::vector<uint8_t>> lightmaps = KingpinFaceLightmaps(lit);
+        size_t flat = 0;
         for (size_t i = 0; i < lit.dfaces.size(); i++) {
             const mface_t &face = lit.dfaces[i];
             if (face.texinfo != tops[0]) {
                 continue;
             }
             SCOPED_TRACE(i);
-            unlit++;
-            EXPECT_EQ(face.lightofs, -1);
-            EXPECT_TRUE(std::ranges::all_of(face.styles, [](uint8_t style) { return style == 255; }));
+            flat++;
+            EXPECT_GE(face.lightofs, 0);
+            EXPECT_EQ(face.styles[0], 0);
+            EXPECT_TRUE(
+                std::all_of(face.styles.begin() + 1, face.styles.end(), [](uint8_t style) { return style == 255; }));
+            const std::vector<uint8_t> &lightmap = lightmaps.at(i);
+            ASSERT_EQ(lightmap.size(), 3u * faceextents_t(face, lit, LMSCALE_DEFAULT).numsamples());
+            for (size_t k = 3; k < lightmap.size(); k++) {
+                EXPECT_EQ(lightmap[k], lightmap[k % 3]) << k;
+            }
             if (!extra.empty()) {
                 ASSERT_TRUE(bspx.contains("DECOUPLED_LM"));
                 EXPECT_EQ(BSPX_DecoupledLM(bspx, int(i)).offset, -1);
             }
         }
-        EXPECT_GE(unlit, 1u);
+        EXPECT_GE(flat, 1u);
         for (const qvec3d &point : {qvec3d{256, 256, 64}, qvec3d{256, 100, 0}}) {
             const mface_t *face = BSP_FindFaceAtPoint(&lit, &lit.dmodels.at(0), point, {0, 0, 1});
             ASSERT_NE(face, nullptr) << point;
             EXPECT_GE(face->lightofs, 0) << point;
         }
-        warnings += unlit;
+        warnings += flat;
         EXPECT_EQ(KingpinLogCount("Bad texture axes on face"), warnings);
+        EXPECT_EQ(
+            KingpinLogCount(fmt::format("{} faces with texture axes light cannot use have a flat lightmap", flat)),
+            ++runs);
     }
 }
 
