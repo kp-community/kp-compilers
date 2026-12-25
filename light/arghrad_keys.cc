@@ -80,8 +80,7 @@ static const std::set<std::string> bmodel_noted{"_minlighta", "_ambient", "_ligh
 // whether an _angwait or _angfade above 1 has been noted in this run
 static bool angle_noted = false;
 
-// the numbers of value, if it holds only finite numbers
-static std::optional<std::vector<double>> numbers(const std::string &value)
+std::optional<std::vector<double>> numbers(const std::string &value)
 {
     std::istringstream in(value);
     in.imbue(std::locale::classic());

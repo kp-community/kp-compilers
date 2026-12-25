@@ -20,6 +20,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -54,4 +55,6 @@ int32_t alphatest_flag(const mbsp_t *bsp);
 // whether a sky face lets the sun through only with LIGHT and a nonzero value: always for Kingpin, else
 // -arghradcompat
 bool sky_needs_light(const mbsp_t *bsp);
+// the numbers of a key's value, if it holds only finite numbers (read in the classic locale)
+std::optional<std::vector<double>> numbers(const std::string &value);
 } // namespace kingpin

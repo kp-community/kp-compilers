@@ -32,11 +32,9 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <locale>
 #include <map>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <vector>
 
 namespace
@@ -54,18 +52,6 @@ constexpr float whole_map_luxel_size = 16.f;
 bool valid_luxel_size(double size)
 {
     return std::isfinite(size) && size >= min_luxel_size && size <= max_luxel_size;
-}
-
-// the number value holds, if it is one finite number and nothing else
-std::optional<double> number(const std::string &value)
-{
-    std::istringstream in(value);
-    in.imbue(std::locale::classic());
-    double v;
-    if (!(in >> v) || !(in >> std::ws).eof() || !std::isfinite(v)) {
-        return std::nullopt;
-    }
-    return v;
 }
 
 // the most styles a face record holds
@@ -164,9 +150,9 @@ void lightmap_defaults(const mbsp_t *bsp)
             }
         }
         const std::string &value = world.get(key);
-        if (const auto v = number(value); v && valid_luxel_size(*v)) {
+        if (const auto v = numbers(value); v && v->size() == 1 && valid_luxel_size(v->front())) {
             if (!size.is_changed()) {
-                size.set_value(static_cast<float>(*v), settings::source::MAP);
+                size.set_value(static_cast<float>(v->front()), settings::source::MAP);
             }
         } else {
             logging::print("WARNING: worldspawn \"{}\" \"{}\" is not a size from {} to {} units; ignored\n", key, value,
