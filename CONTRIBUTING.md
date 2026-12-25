@@ -63,39 +63,79 @@ to 255 is written as it is, with a warning.
 
 `kpc-light` sets Kingpin's lighting defaults: 2 x 2 supersampling (`-noextra` turns it off), 8 bounces (`-bounce N`),
 bounced light coloured by the textures, gentle dirt in corners (`-dirt 0` turns it off), surface lights in their
-texture's colour, Phong smoothing on faces tagged with a value and no LIGHT flag, and light clamped at 196
-(`-maxlight N`). `-classic` turns off dirt, bounce colour, bounce from switchable lights and supersampling (unless
-`-extra` is given), and makes surface lights white. ArghRad's options are accepted by their names; one with no effect in
-`kpc-light` is reported once. Light and worldspawn keys are case-sensitive: a mis-cased key (such as `_FADE`) is ignored
-with a warning. After `kpc-bsp -onlyents`, run `kpc-light -onlyents` to put the switchable lights' styles back into the
-entity lump.
+texture's hue, Phong smoothing on faces tagged with a value and no LIGHT flag, and light clamped at 196 (`-maxlight N`).
+`-classic` turns off dirt, bounce colour, bounce from switchable lights and supersampling (unless `-extra` is given),
+and makes surface lights white. A surface light (a face with LIGHT and a value) takes its hue from the texture (the
+average colour scaled so its brightest channel is full) and its strength from the value, so a dark texture does not dim
+it; a saturated one gives light of that colour only. A `.texinfo` file's colour wins. Make sure `kpc-light` finds the
+game's textures (`-path`, or a map under the game's `maps` folder): a texture it cannot find lights white at full
+strength and its faces bounce neutral grey, with one warning giving how many were not found, and glass and fences whose
+texture is missing let all light through, in both modes. ArghRad's options are accepted by their names; one with no
+effect in `kpc-light` is reported once. Light and worldspawn keys are case-sensitive: a mis-cased key (such as `_FADE`)
+is ignored with a warning. After `kpc-bsp -onlyents`, run `kpc-light -onlyents` to put the switchable lights' styles
+back into the entity lump.
 
-For a final build run `kpc-light -extra4` (4 x 4 supersampling; about three times the light time: 0.7 s against 0.2 s
-on kp_light_scene, `-threads 4`), adding `-emissivequality HIGH` for a map lit mostly by surface lights and
-`-sunsamples 256` for one that uses `_sunlight_penumbra`. Soft light is the map's to ask for:
-worldspawn `_sunlight_penumbra N` spreads the sun over N degrees; `_deviance N` (units) with `_samples M` on a light
-softens its shadows and keeps its brightness; worldspawn `_phong_angle N` smooths the lighting across edges between
-faces less than N degrees apart. `-nocurve` turns the Phong shading off, on tagged faces and under `_phong_angle` alike,
-but the luxels along a smoothed edge still take their light from the face across it, so the lightmaps are not those of
-a map without smoothing.
+For a final build run `kpc-light -extra4` (4 x 4 supersampling; about three times the light time: 0.7 s against 0.2 s on
+kp_light_scene, `-threads 4`), adding `-emissivequality HIGH` for a map lit mostly by surface lights (it dices them and
+the bounce lights finer; the sky's pieces are the same at every quality) and `-sunsamples 256` for one that uses
+`_sunlight_penumbra`. Soft light is the map's to ask for: worldspawn `_sunlight_penumbra N` spreads the sun over N
+degrees; `_deviance N` (units) with `_samples M` on a light softens its shadows and keeps its brightness; worldspawn
+`_phong_angle N` smooths the lighting across edges between faces less than N degrees apart. `-nocurve` turns the Phong
+shading off, on tagged faces and under `_phong_angle` alike, but the luxels along a smoothed edge still take their light
+from the face across it, so the lightmaps are not those of a map without smoothing.
 
-`_sun_ambient N` (or red green blue, 0 to 255; all 0 is no key) lights every surface that sees a lit sky face (SKY and
-LIGHT with a value) with a flat N, in place of the sky faces' own light, before bounce, as the original light does. How
-much sky is seen, from where and how far does not matter. A world brush blocks it; a brush entity does not, unless it
-casts shadows (`_shadow`). With `_sun_ambient` set, the light grid (`-lightgrid`) has neither the level nor the sky
-faces' own light. Upstream's `_sunlight2` is the soft sky dome, and takes dirt as upstream's does. `_sky_ambient` is
-ignored, as in the original. Run `kpc-vis` first: a map with `_sun_ambient` lights several times slower without
-visibility (4.7 times on the largest corpus map with `-visapprox none`).
+A lit sky face (SKY and LIGHT with a value) gives light of its own as a flat diffuse face does: from the centres of
+256-unit pieces on a world-aligned grid, with the emitter's cosine, at `-surflightskyscale` (0.182, calibrated), in both
+modes and at every `-emissivequality` (observed from the original tools' output). A piece inside a brush gives nothing
+but still counts; a sliver under a quarter of a piece gives its share to its face's larger pieces. Its colour is the
+texture's hue at the defaults and white under `-classic`. Kingpin's sky no longer follows `-surflightskydist`, and
+`-surflightscale 0` darkens it too. A light entity's `_surface` template on a surface light's texture, or on a texture
+that is not found, takes the colour `kpc-light` gives that texture (its hue, white or neutral grey). Whether the sky
+gives its own light, and at what value, follows the original light's table (observed from the original tools' output);
+"a sun key" is `_sun_light` (even alone), `_sun_angle`, `_sun_mangle`, `_sun_vector`, `_sun`, `_sun_target`, the `_sun2`
+keys, `_sun3`, `_sun4` and their target forms:
+- without `_sun_surface` (or `_sky_surface`): each sky face lights at its own value, but not at all beside a sun key or
+  a `_sun_ambient` level;
+- one number N: beside a sun key the sky lights at N in place of each face's value (with `_sun_ambient`, the level
+  adds); without a sun key, or for 0, it gives no light of its own. `kpc-light`'s log says which, under upstream's
+  "invalid value" warning for the same key, which is harmless for this form (as for a named `_sun2`);
+- three numbers, all at most 1: the sky lights at each face's value in that colour's hue (its brightest channel to full;
+  any grey and `0 0 0` change nothing), whatever is beside it (a `_sun_ambient` level adds);
+- three numbers, any above 1: each number is its channel's value in place of the face's (`"64 64 64"` is a sky of 64),
+  whatever is beside it;
+- any other form (two or four numbers, a negative, above 1,000,000, not a number) is noted and ignored.
 
-Worldspawn `_sun` or `_sun_target` casts the sun straight down, whatever it names, as the original light does;
-`_sun_angle`, `_sun_mangle` and `_sun_vector` beside it are ignored, with a note. To aim the sun, give `_sun_angle` (or
-`_sun_vector`) and no target key. A sun with a target or a direction key and no `_sun_light`, or 0 there, has strength
-200; `_sun_light` alone casts no sun. `_sun2` or `_sun2_target` casts a second sun straight down in the same way, and
-`_sun2_angle` or `_sun2_vector` without them aims it; its strength is `_sun2_light`, and its colour `_sun2_color`.
-`_sun3`, `_sun4`, `_sun3_target` and `_sun4_target` each add a white sun straight down at 200 to a second sun that is
-straight down or absent and not coloured; beside another second sun they are ignored with a warning. A direction or
-strength given on the command line wins over these keys, and a direction given only there casts a sun at 200, like the
-same direction as a map key.
+The table follows the ArghRad-named sun keys: a sun given with upstream's own key names (`_sunlight`,
+`_sunlight_mangle`, `sun2` as a strength) or on the command line leaves the sky's own light on.
+
+`_sun_ambient N` (or red green blue, 0 to 255; all 0 is no key) lights every surface that sees a lit sky face with a
+flat N, before bounce, as the original light does; the sky faces then give no light of their own unless `_sun_surface`
+keeps it as the table above says, and the level adds to it. How much sky is seen, from where and how far does not
+matter. A world brush blocks it; a brush entity does not, unless it casts shadows (`_shadow`). With `_sun_ambient` set,
+the light grid (`-lightgrid`) has no level. Upstream's `_sunlight2` is the soft sky dome, and takes dirt as upstream's
+does. `_sky_ambient` is ignored, as in the original. Run `kpc-vis` first: a map with `_sun_ambient` lights several times
+slower without visibility (4.7 times on the largest corpus map with `-visapprox none`).
+
+Worldspawn `_sun` or `_sun_target` (`_sun2` or `_sun2_target` for the second sun) names an entity by its `targetname`,
+usually an `info_null`. To aim the sun, give a `light` entity a `target` that is the same name: the sun shines from that
+light toward the named entity; if more than one light targets the name, the last in the map's entity order aims it. When
+nothing aims it (no entity of that name, no light targeting it, the entity targeting it is not a light, or the two stand
+at the same point) the sun shines straight down. `kpc-light`'s log names the key, the name and the direction it found.
+`_sun_angle`, `_sun_mangle` and `_sun_vector` beside a target key are ignored, with a note; to aim the sun by a
+direction, use a direction key and no target key. A sun with a target or a direction key and no `_sun_light`, or 0
+there, has strength 200; `_sun_light` alone casts no sun. The aiming light stays an ordinary light; the sun's strength
+and colour are its own keys'. `_sun2_angle` or `_sun2_vector` without a target key aims the second sun; its strength is
+`_sun2_light`, and its colour `_sun2_color`. `_sun3` and `_sun4` (or `_sun3_target` / `_sun4_target`; a key and its
+`_target` form together are one sun) each cast one more white sun of its own, aimed the same way, at `_sun3_light` /
+`_sun4_light` (absent or 0: 200). Their other keys (`_sun3_color`, `_sun3_angle`, ...) and `_sun5` and above are noted
+and ignored. `_sunlight_penumbra` softens only the first and second suns, and no command-line option overrides the third
+and fourth. A strength key is one number of magnitude at most 1,000,000. A direction or strength given on the command
+line wins over these keys, and a direction given only there casts a sun at 200, like the same direction as a map key.
+
+`_sun_color` and `_sun2_color` are scaled to unit length, as the original light scales them: any grey, white included,
+gives 0.577 of the sun without a colour, and a tint keeps its channels' ratios at that length (`"1 0.5 0.25"` gives
+0.873 / 0.436 / 0.218). Raise `_sun_light` rather than the colour to brighten a sun. A colour given on the command line
+is used as given; a zero colour, or one with a negative channel, is ignored with a warning.
 
 Sunlight through a sky opening lights the opening's outline. The original lit about 96 units beyond it on every side;
 enlarge the opening or raise `_sun_light` for that look, and use `_sunlight_penumbra` for a soft edge. `-classic`
