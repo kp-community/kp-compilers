@@ -218,6 +218,39 @@ TEST_F(kingpinLightmaps, noRepeatedLuxel)
     EXPECT_TRUE(row);
 }
 
+// the 16-unit lightmaps made from fine lightmaps of 16 units are within 8 of the directly lit ones, luxel by luxel:
+// kp_light_fine without its keys, compiled once, lit plain and then with -world_units_per_luxel 16
+TEST_F(kingpinLightmaps, copyNearDirect)
+{
+    std::string text = fine_map_without_key();
+    const std::string group_key = "\"_world_units_per_luxel\" \"4\"\n";
+    ASSERT_NE(text.find(group_key), std::string::npos);
+    text.erase(text.find(group_key), group_key.size());
+    const fs::path map = KingpinTestDir() / "fine_no_keys.map";
+    KingpinWriteText(map, text);
+    const fs::path bsp = KingpinCompile(map).bsp;
+    const mbsp_t direct = KingpinLightBsp(bsp).data;
+    const mbsp_t copy = KingpinLightBsp(bsp, {"-world_units_per_luxel", "16"}).data;
+    ASSERT_EQ(copy.dfaces.size(), direct.dfaces.size());
+    int largest = 0;
+    for (size_t i = 0; i < direct.dfaces.size(); i++) {
+        const mface_t &a = direct.dfaces[i], &b = copy.dfaces[i];
+        if (a.lightofs < 0) {
+            continue;
+        }
+        ASSERT_EQ(style_count(b), style_count(a)) << i;
+        const size_t bytes = 3 * block_luxels(direct, a);
+        ASSERT_GE(b.lightofs, 0) << i;
+        ASSERT_LE(size_t(a.lightofs) + bytes, direct.dlightdata.size());
+        ASSERT_LE(size_t(b.lightofs) + bytes, copy.dlightdata.size());
+        for (size_t k = 0; k < bytes; k++) {
+            largest =
+                std::max(largest, std::abs(int(direct.dlightdata[a.lightofs + k]) - copy.dlightdata[b.lightofs + k]));
+        }
+    }
+    EXPECT_LE(largest, 8);
+}
+
 // the option on a map without the key gives the records of the key
 TEST_F(kingpinLightmaps, optionAsKey)
 {
