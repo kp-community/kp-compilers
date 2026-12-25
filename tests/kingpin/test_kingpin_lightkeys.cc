@@ -398,22 +398,30 @@ TEST_F(kingpinLightKeys, sunPenumbraWidensEdge)
     EXPECT_GT(soft, sharp);
 }
 
-// the room's light moved straight above the east edge (x 256) of a slab 160 up: the edge of the slab's shadow
+// the room's (linear) light moved straight above the east edge (x 256) of a slab 160 up: with _deviance and _samples
+// the edge of the slab's shadow is wider and the lit floor as bright
 TEST_F(kingpinLightKeys, devianceWidensEdge)
 {
     const std::string slab = KingpinBox({128, 128, 160}, {256, 384, 168}, "kpc/wall 0 0 0 1 1 0 0 0");
-    const auto map = [&](const std::string &light_keys) {
+    const auto floor = [&](const std::string &name, const std::string &light_keys) {
         std::string text = replaced(KingpinRoomMap(slab), "\"origin\" \"256 488 200\"", "\"origin\" \"256 256 240\"");
         text = replaced(text, "\"classname\" \"worldspawn\"\n", "\"classname\" \"worldspawn\"\n" + direct_only);
-        return replaced(text, room_light, light_keys);
+        return lit(name, replaced(text, room_light, light_keys)).data;
     };
-    // 1 / distance: upstream divides such a light among its _samples copies (a linear light's copies keep its full
-    // value)
-    const std::string light = kv("light", "15000") + kv("_falloff", "1");
-    const int sharp = edge_luxels(lit("sharp", map(light)).data, 256, 176, 336);
-    const int soft =
-        edge_luxels(lit("soft", map(light + kv("_deviance", "16") + kv("_samples", "16"))).data, 256, 176, 336);
-    EXPECT_GT(soft, sharp);
+    const mbsp_t sharp = floor("sharp", room_light);
+    const mbsp_t soft = floor("soft", room_light + kv("_deviance", "16") + kv("_samples", "16"));
+    EXPECT_GT(edge_luxels(soft, 256, 176, 288), edge_luxels(sharp, 256, 176, 288));
+
+    // a floor luxel on the lit side, 80 units from the edge
+    const qvec3d lit_floor{336, 256, 0}, up{0, 0, 1};
+    const double plain = luxel_red(sharp, lit_floor, up);
+    EXPECT_NEAR(luxel_red(soft, lit_floor, up), plain, plain / 10);
+    // 16 copies when _samples is not given
+    EXPECT_NEAR(luxel_red(floor("copies", room_light + kv("_deviance", "16")), lit_floor, up), plain, plain / 10);
+    // a light with its own distance scale
+    const std::string fade = room_light + kv("_fade", "0.5");
+    const double faded = luxel_red(floor("fade", fade), lit_floor, up);
+    EXPECT_NEAR(luxel_red(floor("fade_soft", fade + kv("_deviance", "16")), lit_floor, up), faded, faded / 10);
 }
 
 // the red of the luxel nearest toward among those of the wall face at point (facing normal) that lie 8 units or more
