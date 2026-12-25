@@ -63,12 +63,27 @@ to 255 is written as it is, with a warning.
 
 `kpc-light` sets Kingpin's lighting defaults: 2 x 2 supersampling (`-noextra` turns it off), 8 bounces (`-bounce N`),
 bounced light coloured by the textures, gentle dirt in corners (`-dirt 0` turns it off), surface lights in their
-texture's colour, Phong smoothing on faces tagged with a value and no LIGHT flag (`-nocurve` turns it off), and light
+texture's colour, Phong smoothing on faces tagged with a value and no LIGHT flag, and light
 clamped at 196 (`-maxlight N`). `-classic` turns off dirt, bounce colour, bounce from switchable lights and
 supersampling (unless `-extra` is given), and makes surface lights white. ArghRad's options are accepted by their names;
 one with no effect in `kpc-light` is reported once. Light and worldspawn keys are case-sensitive: a mis-cased key (such
 as `_FADE`) is ignored with a warning. After `kpc-bsp -onlyents`, run `kpc-light -onlyents` to put the switchable
 lights' styles back into the entity lump.
+
+For a final build run `kpc-light -extra4` (4 x 4 supersampling; about three times the light time: 0.7 s against 0.2 s
+on kp_light_scene, `-threads 4`), adding `-emissivequality HIGH` for a map lit mostly by surface lights and
+`-sunsamples 256` for one that uses `_sun_ambient` or `_sunlight_penumbra`. Soft light is the map's to ask for:
+worldspawn `_sunlight_penumbra N` spreads the sun over N degrees; `_deviance N` (units) with `_samples M` on a light
+softens its shadows and keeps its brightness; worldspawn `_phong_angle N` smooths the lighting across edges between
+faces less than N degrees apart. `-nocurve` turns the Phong shading off, on tagged faces and under `_phong_angle` alike,
+but the luxels along a smoothed edge still take their light from the face across it, so the lightmaps are not those of
+a map without smoothing. `_sun_ambient` and `_sky_ambient` are upstream's sky dome through lit sky faces
+(`_sunlight2`), far weaker indoors than the original light's.
+
+`kpc-light -world_units_per_luxel N`, or worldspawn or brush-entity `_world_units_per_luxel` (4 to 128 units), writes
+fine lightmaps beside the 16-unit ones, which are then made from the fine ones; only an engine that reads them draws
+them. Past Kingpin 1.21's lighting limit the map is written as QBSP with the notice, and `-ibsp` stops: a larger luxel
+size keeps it IBSP. `-lightgrid` writes a light grid, read only by an engine that reads it.
 
 A map that goes past Kingpin 1.21's limits is written as QBSP after a notice (a QBSP map needs an engine that loads
 QBSP); `-ibsp` stops instead, and `kpc-bsp -qbsp` writes QBSP even when the map fits. `kpc-vis` and `kpc-light` decide

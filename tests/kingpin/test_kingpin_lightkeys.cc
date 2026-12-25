@@ -26,6 +26,9 @@
 #include <common/gamedef_kingpin.hh>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
 #include <set>
 
 class kingpinLightKeys : public kingpin_test
@@ -66,12 +69,13 @@ static std::string room(const std::string &light_keys, const std::string &world_
     return map;
 }
 
-// the map written as name.map, compiled and lit
-static kingpin_compiled_t lit(const std::string &name, const std::string &map)
+// the map written as name.map, compiled and lit with light_args
+static kingpin_compiled_t lit(
+    const std::string &name, const std::string &map, const std::vector<std::string> &light_args = {})
 {
     const fs::path path = KingpinTestDir() / (name + ".map");
     KingpinWriteText(path, map);
-    return KingpinLight(path);
+    return KingpinLight(path, light_args);
 }
 
 // the faces' lightmaps in face order (the lump's order follows the threads); two are equal when every byte is within
@@ -350,6 +354,151 @@ TEST_F(kingpinLightKeys, sunKeys)
     EXPECT_EQ(1, KingpinLogCount("key \"_sun2\" on worldspawn is not supported yet"));
     EXPECT_EQ(plain, lightmap("nodirection", room(room_light, sun, {}, true)));
     EXPECT_EQ(plain, lightmap("nodirection2", room(room_light, kv("_sun2_light", "150"), {}, true)));
+}
+
+// the red of the style-0 luxel nearest point, on the world face at point facing normal
+static double luxel_red(const mbsp_t &bsp, const qvec3d &point, const qvec3d &normal)
+{
+    const mface_t *face = BSP_FindFaceAtPoint(&bsp, &bsp.dmodels.at(0), point, normal);
+    EXPECT_NE(face, nullptr);
+    if (!face) {
+        return 0;
+    }
+    const faceextents_t extents(*face, bsp, LMSCALE_DEFAULT);
+    const qvec2f at = extents.worldToLMCoord(point);
+    const int x = std::clamp(int(std::lround(at[0])), 0, extents.width() - 1);
+    const int y = std::clamp(int(std::lround(at[1])), 0, extents.height() - 1);
+    return LM_Sample(&bsp, face, nullptr, extents, face->lightofs, {x, y})[0];
+}
+
+// the width of a shadow edge across the floor: of the luxels at y from x0 to x1 (every 16 units), those strictly
+// between the darkest and the brightest, a twentieth of the difference clear of each
+static int edge_luxels(const mbsp_t &bsp, double y, double x0, double x1)
+{
+    std::vector<double> row;
+    for (double x = x0; x <= x1; x += 16) {
+        row.push_back(luxel_red(bsp, {x, y, 0}, {0, 0, 1}));
+    }
+    const auto [lo, hi] = std::minmax_element(row.begin(), row.end());
+    const double low = *lo + (*hi - *lo) / 20, high = *hi - (*hi - *lo) / 20;
+    return int(std::count_if(row.begin(), row.end(), [&](double v) { return v > low && v < high; }));
+}
+
+// worldspawn keys that leave only direct light
+static const std::string direct_only = kv("_bounce", "0") + kv("_dirt", "0");
+
+// a sun straight down through the 128 x 128 window (x and y 192..320): the edge of its patch at x 192
+TEST_F(kingpinLightKeys, sunPenumbraWidensEdge)
+{
+    const std::string sun = direct_only + kv("_sun_light", "150") + kv("_sun_angle", "0 -90");
+    const std::vector<std::string> samples{"-sunsamples", "256"};
+    const int sharp = edge_luxels(lit("sharp", room(room_light, sun, {}, true), samples).data, 256, 112, 272);
+    const int soft = edge_luxels(
+        lit("soft", room(room_light, sun + kv("_sunlight_penumbra", "4"), {}, true), samples).data, 256, 112, 272);
+    EXPECT_GT(soft, sharp);
+}
+
+// the room's (linear) light moved straight above the east edge (x 256) of a slab 160 up: with _deviance and _samples
+// the edge of the slab's shadow is wider and the lit floor as bright
+TEST_F(kingpinLightKeys, devianceWidensEdge)
+{
+    const std::string slab = KingpinBox({128, 128, 160}, {256, 384, 168}, "kpc/wall 0 0 0 1 1 0 0 0");
+    const auto floor = [&](const std::string &name, const std::string &light_keys) {
+        std::string text = replaced(KingpinRoomMap(slab), "\"origin\" \"256 488 200\"", "\"origin\" \"256 256 240\"");
+        text = replaced(text, "\"classname\" \"worldspawn\"\n", "\"classname\" \"worldspawn\"\n" + direct_only);
+        return lit(name, replaced(text, room_light, light_keys)).data;
+    };
+    const mbsp_t sharp = floor("sharp", room_light);
+    const mbsp_t soft = floor("soft", room_light + kv("_deviance", "16") + kv("_samples", "16"));
+    EXPECT_GT(edge_luxels(soft, 256, 176, 288), edge_luxels(sharp, 256, 176, 288));
+
+    // a floor luxel on the lit side, 80 units from the edge
+    const qvec3d lit_floor{336, 256, 0}, up{0, 0, 1};
+    const double plain = luxel_red(sharp, lit_floor, up);
+    EXPECT_NEAR(luxel_red(soft, lit_floor, up), plain, plain / 10);
+    // 16 copies when _samples is not given
+    EXPECT_NEAR(luxel_red(floor("copies", room_light + kv("_deviance", "16")), lit_floor, up), plain, plain / 10);
+    // a light with its own distance scale
+    const std::string fade = room_light + kv("_fade", "0.5");
+    const double faded = luxel_red(floor("fade", fade), lit_floor, up);
+    EXPECT_NEAR(luxel_red(floor("fade_soft", fade + kv("_deviance", "16")), lit_floor, up), faded, faded / 10);
+}
+
+// the red of the luxel nearest toward among those of the wall face at point (facing normal) that lie 8 units or more
+// inside its sides (a luxel past a face's edge takes its light from the face across a smoothed edge, with or without
+// Phong shading)
+static double inner_luxel_red(const mbsp_t &bsp, const qvec3d &point, const qvec3d &normal, const qvec3d &toward)
+{
+    const mface_t *face = BSP_FindFaceAtPoint(&bsp, &bsp.dmodels.at(0), point, normal);
+    EXPECT_NE(face, nullptr);
+    if (!face) {
+        return 0;
+    }
+    const faceextents_t extents(*face, bsp, LMSCALE_DEFAULT);
+    const qvec3d side = qv::normalize(qv::cross(normal, qvec3d{0, 0, 1})) * 8.0;
+    double nearest = std::numeric_limits<double>::max(), red = 0;
+    for (int t = 0; t < extents.height(); t++) {
+        for (int s = 0; s < extents.width(); s++) {
+            const qvec3d at = extents.LMCoordToWorld(qvec2f(s, t));
+            if (BSP_FindFaceAtPoint(&bsp, &bsp.dmodels.at(0), at + side, normal) != face ||
+                BSP_FindFaceAtPoint(&bsp, &bsp.dmodels.at(0), at - side, normal) != face ||
+                qv::distance(at, toward) >= nearest) {
+                continue;
+            }
+            nearest = qv::distance(at, toward);
+            red = LM_Sample(&bsp, face, nullptr, extents, face->lightofs, {s, t})[0];
+        }
+    }
+    EXPECT_LT(nearest, 32);
+    return red;
+}
+
+// the luxels of an untagged 8-sided column around (256 256), lit by the room's light from the north, by the edge
+// between its north face and its north-east face
+struct column_edge_t
+{
+    // how much the two luxels nearest the edge differ
+    double step;
+    // the luxel of each face nearest the edge among those 8 units or more inside the face
+    double north, north_east;
+};
+
+static column_edge_t column_edge(
+    const std::string &name, const std::string &world_keys, const std::vector<std::string> &light_args = {})
+{
+    // the corners counter-clockwise; each side face goes through two of them
+    const std::array<std::array<int, 2>, 8> corners{
+        {{304, 236}, {304, 276}, {276, 304}, {236, 304}, {208, 276}, {208, 236}, {236, 208}, {276, 208}}};
+    const auto point = [](int x, int y, int z) {
+        return "( " + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(z) + " ) ";
+    };
+    const std::string face = "kpc/wall 0 0 0 1 1 0 0 0\n";
+    std::string column = "{\n" + point(0, 0, 0) + point(1, 0, 0) + point(0, 1, 0) + face + point(0, 0, 192) +
+                         point(0, 1, 192) + point(1, 0, 192) + face;
+    for (size_t i = 0; i < corners.size(); i++) {
+        const auto &a = corners[i], &b = corners[(i + 1) % corners.size()];
+        column += point(b[0], b[1], 0) + point(a[0], a[1], 0) + point(a[0], a[1], 64) + face;
+    }
+    column += "}\n";
+    const std::string map = replaced(KingpinRoomMap(column), "\"classname\" \"worldspawn\"\n",
+        "\"classname\" \"worldspawn\"\n" + direct_only + world_keys);
+    const mbsp_t bsp = lit(name, map, light_args).data;
+    const qvec3d edge{276, 304, 96}, north{0, 1, 0}, north_east = qv::normalize(qvec3d{1, 1, 0});
+    return {std::abs(luxel_red(bsp, {272, 304, 96}, north) - luxel_red(bsp, {280, 300, 96}, north_east)),
+        inner_luxel_red(bsp, {256, 304, 96}, north, edge), inner_luxel_red(bsp, {290, 290, 96}, north_east, edge)};
+}
+
+TEST_F(kingpinLightKeys, phongAngleSmoothsUntaggedFaces)
+{
+    const column_edge_t plain = column_edge("plain", {});
+    const column_edge_t phong = column_edge("phong", kv("_phong_angle", "60"));
+    EXPECT_GT(plain.step, 10);
+    EXPECT_LT(phong.step, plain.step / 3);
+    EXPECT_GT(std::abs(phong.north - plain.north), 2);
+    // -nocurve turns the shading off; the luxels past the edge still take their light from across it
+    const column_edge_t nocurve = column_edge("nocurve", kv("_phong_angle", "60"), {"-nocurve"});
+    EXPECT_EQ(nocurve.north, plain.north);
+    EXPECT_EQ(nocurve.north_east, plain.north_east);
 }
 
 TEST_F(kingpinLightKeys, upstreamWorldspawnKeysKept)

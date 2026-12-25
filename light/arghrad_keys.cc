@@ -32,6 +32,7 @@
 // | delay (light)                                    | ignored: the formula is _falloff                             |
 // | angle (light)                                    | ignored: not a cone size in Kingpin maps; noted              |
 // | _cone, _mangle, target (light)                   | the same as upstream's spotlight                             |
+// | _deviance, _samples (light)                      | upstream's; a linear light's copies share its brightness     |
 // | _sun 1, dirt, bouncescale and upstream's own     | the same as upstream's                                       |
 // | light (worldspawn)                               | ambient light added to every luxel, as _ambient              |
 // | _minlight (worldspawn)                           | added to every luxel, as light; kpc-bsp's copy undone        |
@@ -388,6 +389,17 @@ void light_entity(const mbsp_t *bsp, light_t &light)
     }
     if (scale != 1) {
         light.light.set_value(light.light.value() * scale, settings::source::MAP);
+    }
+    // upstream divides a light among the copies _deviance makes (16 when _samples is 0) for its other formulas only.
+    // A linear light given the distance where it reaches 0 as falloff falls along the same line,
+    // light * (1 - dist / falloff), and then divides exactly
+    const int32_t copies = light.samples.value() == 0 ? 16 : light.samples.value();
+    if (light.getFormula() == LF_LINEAR && !light.sun.value() && light.deviance.value() > 0 && copies > 1) {
+        const float slope = light_options.scaledist.value() * (light.atten.value() > 0 ? light.atten.value() : 1.f);
+        if (slope > 0) {
+            light.falloff.set_value(std::abs(light.light.value()) / slope, settings::source::MAP);
+        }
+        light.light.set_value(light.light.value() / copies, settings::source::MAP);
     }
     if (light.sun.value()) {
         check_sun(bsp);
