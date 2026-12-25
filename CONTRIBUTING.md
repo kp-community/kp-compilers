@@ -93,7 +93,8 @@ Worldspawn `_sun` or `_sun_target` casts the sun straight down, whatever it name
 `_sun2_angle` or `_sun2_vector` without them aims it; its strength is `_sun2_light`, and its colour `_sun2_color`.
 `_sun3`, `_sun4`, `_sun3_target` and `_sun4_target` each add a white sun straight down at 200 to a second sun that is
 straight down or absent and not coloured; beside another second sun they are ignored with a warning. A direction or
-strength given on the command line wins over these keys.
+strength given on the command line wins over these keys, and a direction given only there casts a sun at 200, like the
+same direction as a map key.
 
 Sunlight through a sky opening lights the opening's outline. The original lit about 96 units beyond it on every side;
 enlarge the opening or raise `_sun_light` for that look, and use `_sunlight_penumbra` for a soft edge. `-classic`
