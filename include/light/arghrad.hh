@@ -37,6 +37,11 @@ namespace kingpin
 void light_worldspawn(const mbsp_t *bsp);
 // Kingpin's light defaults as game defaults (a worldspawn key or an option wins), or -classic's
 void light_defaults(const mbsp_t *bsp);
+// light_defaults, last: Kingpin's fine lightmaps (upstream's DECOUPLED_LM). A worldspawn _world_units_per_luxel is
+// the map's luxel size (an option wins); a key's size outside 4-128 units, or not finite, is left to the map's with
+// one warning per key and its count, an option's is refused; a map whose faces carry a size and that has no map-wide
+// size gets 16, with a notice. Nothing when no size is set.
+void lightmap_defaults(const mbsp_t *bsp);
 // once per run, from the first sun (worldspawn keys or a light entity): a warning when no sky face lets it through
 void check_sun(const mbsp_t *bsp);
 // LoadEntities, after a light's own keys: ArghRad's meanings of its keys. Nothing for other games.

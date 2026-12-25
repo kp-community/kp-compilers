@@ -282,6 +282,7 @@ void light_defaults(const mbsp_t *bsp)
         light_options.sunlight2.value() != 0 || light_options.sunlight3.value() != 0) {
         check_sun(bsp);
     }
+    lightmap_defaults(bsp);
 }
 
 void check_sun(const mbsp_t *bsp)

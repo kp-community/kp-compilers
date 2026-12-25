@@ -83,6 +83,13 @@ mbsp_t KingpinLoad(fs::path bsp)
     return std::move(std::get<mbsp_t>(bspdata.bsp));
 }
 
+bspxentries_t KingpinBspx(fs::path bsp)
+{
+    bspdata_t bspdata;
+    LoadBSPFile(bsp, &bspdata);
+    return std::move(bspdata.bspx.entries);
+}
+
 kingpin_compiled_t KingpinLightBsp(const fs::path &bsp, const std::vector<std::string> &light_args)
 {
     std::vector<std::string> args{tests_verbose ? "-verbose" : "-noverbose", "-path", KingpinMapsDir().string()};
