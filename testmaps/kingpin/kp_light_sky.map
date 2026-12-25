@@ -1,9 +1,10 @@
 // kp_light_sky.map: sun and sky ambient through a sky window. An L-shaped sealed room, 256 high (floor at z 0): arm 1
 // is x 0..384, y 0..256; arm 2 is x 384..640, y 0..384. A 128 x 128 window in arm 1's ceiling (x 32..160,
 // y 128..256) is closed by a sky brush whose faces are kpc/sky SKY|LIGHT value 100. One light of 300 in arm 2 at
-// (512 192 220); worldspawn _sun_light 150, _sun_angle 0 -60: through the window the sun lights arm 1's floor from
-// about x 160 to x 416 (observed from the original tools' output).
-// Measured regions: the floor luxels under the window (x 32..160, y 128..256) and a 64 x 64 floor patch at the far
+// (512 192 220); worldspawn _sun_light 150, _sun_angle 0 -60. The window's outline carried along the sun's direction
+// falls on arm 1's floor at about x 180..308; the original tools light it from about x 160 to x 416 (observed from the
+// original tools' output).
+// Regions to measure: the floor luxels under the window (x 32..160, y 128..256) and a 64 x 64 floor patch at the far
 // end of arm 2 (x 384..448, y 320..384), which sees no sky face.
 // Faces are written -X, -Y, -Z, +Z, +Y, +X.
 {

@@ -147,9 +147,10 @@ TEST_F(kingpinLight, classicExtra)
 // -extra4 wins over the 2 x 2 default, with -classic and after -noextra too
 TEST_F(kingpinLight, extra4BeatsDefault)
 {
+    const fs::path bsp = KingpinCompile("kp_light_room.map").bsp;
     for (const std::vector<std::string> &args : {std::vector<std::string>{"-extra4"},
              std::vector<std::string>{"-classic", "-extra4"}, std::vector<std::string>{"-noextra", "-extra4"}}) {
-        KingpinLight("kp_light_room.map", args);
+        KingpinLightBsp(bsp, args);
         EXPECT_EQ(light_options.extra.value(), 4) << args.front();
     }
 }
@@ -314,26 +315,28 @@ static mbsp_t sky_room(const std::string &name, const std::string &ceiling, cons
     return light_text(name, text).data;
 }
 
+// the warning for sun keys with no lit sky face
+static const std::string sun_warning = "WARNING: the sun keys light nothing";
+
 TEST_F(kingpinLight, sunNeedsLitSky)
 {
     const std::string sun = "\"_sunlight\" \"300\"\n\"_sun_mangle\" \"0 -90 0\"\n";
-    const std::string warning = "WARNING: the sun keys light nothing";
 
     EXPECT_EQ(luxels_at(sky_room("sky.map", "kpc/sky 0 0 0 1 1 0 4 0", sun), {256, 256, 0})[0], 0);
-    EXPECT_EQ(KingpinLogCount(warning), 1);
+    EXPECT_EQ(KingpinLogCount(sun_warning), 1);
     EXPECT_EQ(luxels_at(sky_room("sky_light0.map", "kpc/sky 0 0 0 1 1 0 5 0", sun), {256, 256, 0})[0], 0);
-    EXPECT_EQ(KingpinLogCount(warning), 2);
+    EXPECT_EQ(KingpinLogCount(sun_warning), 2);
 
     const double without = luxels_at(sky_room("sky100.map", "kpc/sky 0 0 0 1 1 0 5 100", {}), {256, 256, 0})[0];
     const double with = luxels_at(sky_room("sky100_sun.map", "kpc/sky 0 0 0 1 1 0 5 100", sun), {256, 256, 0})[0];
     EXPECT_GT(with, without + 20);
-    EXPECT_EQ(KingpinLogCount(warning), 2);
+    EXPECT_EQ(KingpinLogCount(sun_warning), 2);
 
     // a sun from a light entity, once per run
     const std::string sun_lights =
         "{\n\"classname\" \"light\"\n\"origin\" \"128 128 128\"\n\"_sun\" \"1\"\n\"mangle\" \"0 -90 0\"\n}\n";
     light_text("sun_entity.map", KingpinRoomMap({}, sun_lights + sun_lights));
-    EXPECT_EQ(KingpinLogCount(warning), 3);
+    EXPECT_EQ(KingpinLogCount(sun_warning), 3);
 }
 
 // each face's lightmap, in face order (upstream lays the lightmaps out in the order its threads finish them)
@@ -373,10 +376,12 @@ TEST_F(kingpinLight, sunAmbientNeedsLitSky)
     const std::string map(file.begin(), file.end());
     const std::string sun_angle = "\"_sun_angle\" \"0 -60\"";
 
-    // lit sky faces and no sun keys: no sun warning
-    light_text("ambient.map",
-        replaced_all(replaced_all(map, "\"_sun_light\" \"150\"", "\"_sun_ambient\" \"20\""), sun_angle, {}));
-    EXPECT_EQ(KingpinLogCount("WARNING: the sun keys light nothing"), 0);
+    // lit sky faces and no sun keys: the key changes the lighting, with no sun warning
+    const std::string lit_sky = replaced_all(map, sun_angle, {}), sun_light = "\"_sun_light\" \"150\"";
+    const auto without = face_lightmaps(light_text("lit_sky.map", replaced_all(lit_sky, sun_light, {})).data);
+    const std::string ambient = replaced_all(lit_sky, sun_light, "\"_sun_ambient\" \"20\"");
+    EXPECT_NE(without, face_lightmaps(light_text("ambient.map", ambient).data));
+    EXPECT_EQ(KingpinLogCount(sun_warning), 0);
 
     // sky faces without LIGHT: the key changes no luxel
     const std::string sky_only = replaced_all(map, "kpc/sky 0 0 0 1 1 0 5 100", "kpc/sky 0 0 0 1 1 0 4 100");
