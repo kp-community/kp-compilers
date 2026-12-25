@@ -464,6 +464,8 @@ void light_worldspawn(const mbsp_t *bsp)
     if (bsp->loadversion->game != &gamedef_kingpin) {
         return;
     }
+    // light follows the map's indices from here on
+    check_bsp_indices(*bsp);
     check_keys();
     angle_noted = false;
 

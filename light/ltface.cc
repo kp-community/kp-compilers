@@ -32,6 +32,7 @@
 #include <common/imglib.hh>
 #include <common/log.hh>
 #include <common/bsputils.hh>
+#include <common/mapfile.hh>
 #include <common/qvec.hh>
 #include <common/ostream.hh>
 #include <common/bspxfile.hh>
@@ -563,10 +564,8 @@ static lightsurf_t Lightsurf_Init(const modelinfo_t *modelinfo, const settings::
     const mface_t *face, const mbsp_t *bsp, const facesup_t *facesup,
     const bspx_decoupled_lm_perface *facesup_decoupled)
 {
-    auto spaceToWorld = TexSpaceToWorld(bsp, face);
-
     /* Check for invalid texture axes */
-    if (std::isnan(spaceToWorld.at(0, 0))) {
+    if (!mapfile::brush_side_t::is_valid_texture_projection(Face_Normal(bsp, face), Face_Texinfo(bsp, face)->vecs)) {
         logging::print("Bad texture axes on face:\n");
         PrintFaceInfo(face, bsp);
         return {};
