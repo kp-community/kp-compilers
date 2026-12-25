@@ -193,6 +193,31 @@ TEST_F(kingpinLightmaps, fine)
     EXPECT_EQ(KingpinLogCount("fine lightmaps for the whole map"), 0);
 }
 
+// the ceiling's fine lightmap above the point light is 29 luxels a side: luxel column and row 15 are their own, not
+// copies of 14 (the luxel a single-precision index picks there)
+TEST_F(kingpinLightmaps, noRepeatedLuxel)
+{
+    const auto [bsp, data] = KingpinLight("kp_light_fine.map");
+    const auto records = fine_records(bsp, data);
+    ASSERT_EQ(records.size(), data.dfaces.size());
+    const bspx_decoupled_lm_perface ceiling = record_at(records, data, {96, 128, 192}, {0, 0, -1});
+    ASSERT_EQ(ceiling.lmwidth, 29);
+    ASSERT_EQ(ceiling.lmheight, 29);
+    ASSERT_GE(ceiling.offset, 0);
+    ASSERT_LE(size_t(ceiling.offset) + 3 * 29 * 29, data.dlightdata.size());
+    const auto luxel = [&](int s, int t) {
+        const auto at = data.dlightdata.begin() + ceiling.offset + 3 * (t * 29 + s);
+        return std::vector<uint8_t>(at, at + 3);
+    };
+    bool column = false, row = false;
+    for (int i = 0; i < 29; i++) {
+        column |= luxel(14, i) != luxel(15, i);
+        row |= luxel(i, 14) != luxel(i, 15);
+    }
+    EXPECT_TRUE(column);
+    EXPECT_TRUE(row);
+}
+
 // the option on a map without the key gives the records of the key
 TEST_F(kingpinLightmaps, optionAsKey)
 {
