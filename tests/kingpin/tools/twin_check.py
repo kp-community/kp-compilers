@@ -7,7 +7,9 @@ test of that (tests/loaders/formats/bsp.py, lossless):
 a Python with the packages of the engine's tests/requirements.txt). Every NAME.bsp present in both --ibsp and --qbsp
 is one pair: bspread reads both, the --ibsp file as IBSP and the --qbsp file as QBSP, and lossless() finds nothing
 between them (the seven widened lumps hold the same values, and the QBSP file narrowed back builds the IBSP file byte
-for byte). A NAME.bsp in only one of the folders is a failed pair.
+for byte). A BSPX directory after the lumps holds file offsets, which differ between the layouts: the two files' BSPX
+lumps must be the same by name and content, and lossless() is given each file up to the end of its lumps. A NAME.bsp
+in only one of the folders is a failed pair.
 
 Prints one row per pair and the problems under it; exit 1 when a pair fails, 2 when the check cannot run.
 """
@@ -59,7 +61,7 @@ def main():
             p.append(f"{name}.bsp is only in {args.ibsp if name in ibsp else args.qbsp}")
             rows.append((name, "FAIL"))
             continue
-        files = {}
+        files, bspx = {}, {}
         # bspread first: lossless() is given only two maps it reads, of the right layouts
         for layout, folder in (("IBSP", args.ibsp), ("QBSP", args.qbsp)):
             path = os.path.join(folder, name + ".bsp")
@@ -70,8 +72,14 @@ def main():
                 continue
             if bsp.layout != layout:
                 p.append(f"{path}: {bsp.layout}, not {layout}")
+            if bsp.bspx_damaged:
+                p.append(f"{path}: its BSPX directory is damaged")
+            bspx[layout] = bsp.bspx
+            end = max([bspread.HEADER.size] + [offset + length for offset, length in bsp.lumps.values()])
             with open(path, "rb") as f:
-                files[layout] = f.read()
+                files[layout] = f.read()[:end]
+        if not p and bspx["IBSP"] != bspx["QBSP"]:
+            p.append(f"the BSPX lumps differ: {sorted(bspx['IBSP'])} and {sorted(bspx['QBSP'])}")
         if not p:
             p += lossless(files["IBSP"], files["QBSP"])
         rows.append((name, "ok" if not p else "FAIL"))
