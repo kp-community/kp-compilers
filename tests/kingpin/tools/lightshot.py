@@ -1,12 +1,14 @@
 """Draws a lit Kingpin map (IBSP 38) to a PNG picture, to compare lighting by eye:
 
     python -I tests/kingpin/tools/lightshot.py MAP.bsp OUT.png [--camera NAME | --origin X Y Z --angles PITCH YAW]
-        [--textures DIR] [--size WxH]
+        [--textures DIR] [--size WxH] [--fine]
     python -I tests/kingpin/tools/lightshot.py --self-test
 
 Each face is drawn in perspective (90 degrees across, a depth buffer) with its lightmap of style 0 sampled bilinearly
 between the luxel centres; with --textures DIR (holding NAME.tga for each texture name) each pixel is the texel times
-the light / 255, else the light alone. Sky faces are drawn in one colour, other faces without a lightmap at full
+the light / 255, else the light alone. With --fine, a face with a fine lightmap (DECOUPLED_LM) is drawn with it through
+its world-to-lightmap matrix (luxel (s, t) centred at lightmap coordinate (s, t)); a face without one, or a map without
+the lump, is drawn with its 16-unit lightmap. Sky faces are drawn in one colour, other faces without a lightmap at full
 brightness; NODRAW, SKIP, HINT and trigger faces are not drawn, and SURF_ALPHA texels with alpha under 128 let the faces
 behind show. The camera is a named one of CAMERAS, by default the one named as the map file, or an origin and angles
 (pitch down positive, yaw counter-clockwise from +X, in degrees).
@@ -40,6 +42,7 @@ FULL = (255, 255, 255)
 CAMERAS = {
     "kp_light_room": ((256, 24, 200), 25, 90),
     "kp_light_scene": ((720, 40, 200), 18, 145),
+    "kp_light_fine": ((370, 24, 180), 38, 140),
 }
 
 
@@ -95,9 +98,10 @@ class Texture:
 
 
 class Face:
-    """a face ready to draw: its polygon, plane, texture axes and lightmap of style 0"""
+    """a face ready to draw: its polygon, plane, texture axes and lightmap of style 0 with the axes that give its luxel
+    coordinates (lm_vecs); fine, its DECOUPLED_LM record when it is drawn with it"""
 
-    def __init__(self, bsp, index, face):
+    def __init__(self, bsp, index, face, fine=None):
         tex = bsp.record("texinfo", face.texinfo, f"texinfo of face {index}")
         self.flags, self.name = tex.flags, tex.name
         if face.numedges < 3 or face.firstedge < 0 or face.firstedge > len(bsp.surfedges) - face.numedges:
@@ -114,6 +118,13 @@ class Face:
         self.vecs = tex.vecs
         self.lightmap = None
         self.outside = False
+        if fine and 0 in bsp.styles(face) and 0 < fine.width <= MAX_LUXELS and 0 < fine.height <= MAX_LUXELS:
+            # bspread checked every style's block inside the lighting lump
+            self.size, self.lm_vecs = [fine.width, fine.height], fine.vecs
+            block = fine.width * fine.height * 3
+            start = fine.offset + bsp.styles(face).index(0) * block
+            self.lightmap = bsp.lighting[start:start + block]
+            return
         if face.lightofs == -1 or 0 not in face.styles:
             return
         # the extents as the engine's CalcSurfaceExtents works them out, in single precision
@@ -129,8 +140,8 @@ class Face:
         if not all(math.isfinite(v) for v in mins + maxs):
             self.outside = True
             return
-        self.bmins = [math.floor(m / LUXEL) for m in mins]
-        self.size = [math.ceil(m / LUXEL) - b + 1 for m, b in zip(maxs, self.bmins)]
+        bmins = [math.floor(m / LUXEL) for m in mins]
+        self.size = [math.ceil(m / LUXEL) - b + 1 for m, b in zip(maxs, bmins)]
         if not all(0 < s <= MAX_LUXELS for s in self.size):
             self.outside = True
             return
@@ -139,13 +150,19 @@ class Face:
         if face.lightofs < 0 or start + block > len(bsp.lighting):
             self.outside = True
             return
+        self.lm_vecs = tuple((v[0] / LUXEL, v[1] / LUXEL, v[2] / LUXEL, v[3] / LUXEL - b)
+                             for v, b in zip(self.vecs, bmins))
         self.lightmap = bsp.lighting[start:start + block]
 
-    def light(self, s, t):
-        """the light (r, g, b) at texture coordinates s, t, bilinear between the luxel centres"""
+    def lm_coords(self, p):
+        """the luxel coordinates of world point p"""
+        return tuple(dot(v, p) + v[3] for v in self.lm_vecs)
+
+    def light(self, u, v):
+        """the light (r, g, b) at luxel coordinates u, v, bilinear between the luxel centres"""
         w, h = self.size
-        u = min(max(s / LUXEL - self.bmins[0], 0.0), w - 1.0)
-        v = min(max(t / LUXEL - self.bmins[1], 0.0), h - 1.0)
+        u = min(max(u, 0.0), w - 1.0)
+        v = min(max(v, 0.0), h - 1.0)
         i, j = int(u), int(v)
         fu, fv = u - i, v - j
         i1, j1 = min(i + 1, w - 1), min(j + 1, h - 1)
@@ -180,15 +197,17 @@ class Camera:
         return [(self.width / 2 + self.focal * x / z, self.height / 2 - self.focal * y / z) for x, y, z in cut]
 
 
-def draw(bsp, camera, textures=None):
-    """the picture as rows of bytearrays (RGB), and the counts of faces drawn and of lightmaps outside the lump"""
+def draw(bsp, camera, textures=None, fine=False):
+    """the picture as rows of bytearrays (RGB), and the counts of faces drawn and of lightmaps outside the lump; fine
+    draws the fine lightmaps where the map has them"""
     width, height = camera.width, camera.height
     image = [bytearray(width * 3) for _ in range(height)]
     depth = [[math.inf] * width for _ in range(height)]
     drawn = outside = 0
     cache = {}
+    records = (bsp.fine_lightmaps() if fine else None) or [None] * len(bsp.faces)
     for index, record in enumerate(bsp.faces):
-        face = Face(bsp, index, record)
+        face = Face(bsp, index, record, records[index])
         if face.flags & NOT_DRAWN or face.name.split("/")[-1] == "trigger":
             continue
         outside += face.outside
@@ -215,6 +234,10 @@ def draw(bsp, camera, textures=None):
         vs, vt = face.vecs
         s_o, t_o = dot(vs, o) + vs[3], dot(vt, o) + vt[3]
         n_r, s_r, t_r = dot(n, camera.right), dot(vs, camera.right), dot(vt, camera.right)
+        if face.lightmap is not None:
+            lu, lv = face.lm_vecs
+            u_o, v_o = face.lm_coords(o)
+            u_r, v_r = dot(lu, camera.right), dot(lv, camera.right)
         drawn += 1
         ys = [p[1] for p in screen]
         for py in range(max(math.ceil(min(ys) - 0.5), 0), min(math.ceil(max(ys) - 0.5), height)):
@@ -226,6 +249,8 @@ def draw(bsp, camera, textures=None):
             uy = (height / 2 - yc) / camera.focal
             base = tuple(camera.forward[k] + camera.up[k] * uy for k in range(3))
             n_b, s_b, t_b = dot(n, base), dot(vs, base), dot(vt, base)
+            if face.lightmap is not None:
+                u_b, v_b = dot(lu, base), dot(lv, base)
             row, zrow = image[py], depth[py]
             for px in range(max(math.ceil(min(xs) - 0.5), 0), min(math.ceil(max(xs) - 0.5), width)):
                 ux = (px + 0.5 - width / 2) / camera.focal
@@ -236,7 +261,7 @@ def draw(bsp, camera, textures=None):
                 if z >= zrow[px]:
                     continue
                 s, t = s_o + z * (s_b + s_r * ux), t_o + z * (t_b + t_r * ux)
-                light = flat or face.light(s, t)
+                light = flat or face.light(u_o + z * (u_b + u_r * ux), v_o + z * (v_b + v_r * ux))
                 if texture is not None:
                     r, g, b, a = texture.texel(s, t)
                     if alpha_test and a < 128:
@@ -258,9 +283,14 @@ def write_png(path, image):
                 chunk(b"IEND", b""))
 
 
-def two_face_map(wall_lightofs):
+# the fine lightmap of the two-face map's floor: 8 units a luxel, 9 x 9 luxels, luxel (s, t) light (25 s, 0, 200)
+FINE_FLOOR = 9
+
+
+def two_face_map(wall_lightofs, fine=False):
     """an IBSP 38 map of two lit faces: a floor of 64 x 64 at z 0 (light 200 0 0) and a wall of 64 x 64 at y 64
-    (light 0 200 0, its lightmap at wall_lightofs)"""
+    (light 0 200 0, its lightmap at wall_lightofs); with fine, a DECOUPLED_LM lump: the floor's fine lightmap
+    (FINE_FLOOR) after the 16-unit ones, none for the wall"""
     planes = struct.pack("<4fi", 0, 0, 1, 0, 2) + struct.pack("<4fi", 0, 1, 0, 64, 1)
     points = [(0, 0, 0), (64, 0, 0), (64, 64, 0), (0, 64, 0), (0, 64, 64), (64, 64, 64)]
     vertexes = b"".join(struct.pack("<3f", *p) for p in points)
@@ -275,15 +305,14 @@ def two_face_map(wall_lightofs):
              struct.pack("<Hhihh4Bi", 1, 1, 4, 4, 1, 0, 255, 255, 255, wall_lightofs))
     lighting = bytes((200, 0, 0)) * luxels + bytes((0, 200, 0)) * luxels
     models = struct.pack("<9f3i", 0, 0, 0, 64, 64, 64, 0, 0, 0, 0, 0, 2)
+    bspx = {}
+    if fine:
+        bspx["DECOUPLED_LM"] = (bspread.fine_record(FINE_FLOOR, FINE_FLOOR, len(lighting)) +
+                                bspread.DECOUPLED_LM.pack(0, 0, -1, *[0] * 8))
+        lighting += b"".join(bytes((25 * s, 0, 200)) for t in range(FINE_FLOOR) for s in range(FINE_FLOOR))
     lumps = {"planes": planes, "vertexes": vertexes, "texinfo": texinfo, "faces": faces, "lighting": lighting,
              "edges": edges, "surfedges": surfedges, "models": models}
-    data, directory = bytearray(bspread.HEADER.size), []
-    for name in bspread.LUMPS:
-        body = lumps.get(name, b"")
-        directory += [len(data), len(body)]
-        data += body
-    bspread.HEADER.pack_into(data, 0, bspread.IDENT, bspread.VERSION, *directory)
-    return bytes(data)
+    return bspread.build(lumps, bspx)
 
 
 def self_test():
@@ -299,6 +328,22 @@ def self_test():
     wall = tuple(image[8][96:99])
     if (drawn, outside, wall) != (2, 1, GREY):
         problems.append(f"outside: drawn {drawn}, outside {outside}, wall {wall}")
+    bsp = bspread.Bsp(two_face_map(wall_lightofs, fine=True), "two-face map with a fine floor")
+    plain_image = draw(bsp, camera)[0]
+    image, drawn, outside = draw(bsp, camera, fine=True)
+    if (tuple(plain_image[44][96:99]), tuple(plain_image[8][96:99])) != ((200, 0, 0), (0, 200, 0)):
+        problems.append("fine: drawn without --fine, not the 16-unit lightmaps")
+    floor, wall = tuple(image[44][96:99]), tuple(image[8][96:99])
+    if (drawn, outside, floor[1:], wall) != (2, 0, (0, 200), (0, 200, 0)):
+        problems.append(f"fine: drawn {drawn}, outside {outside}, floor {floor}, wall {wall}")
+    face = Face(bsp, 0, bsp.faces[0], bsp.fine_lightmaps()[0])
+    # x 12 is lightmap coordinate s 1.5: halfway between the centres of luxels 1 and 2
+    light = face.light(*face.lm_coords((12, 40, 0)))
+    if face.lm_coords((12, 40, 0)) != (1.5, 5.0) or abs(light[0] - 37.5) > 1e-9 or light[2] != 200:
+        problems.append(f"fine: light {light} at x 12")
+    if draw(bspread.Bsp(two_face_map(wall_lightofs), "no lump"), camera, fine=True)[0] != draw(
+            bspread.Bsp(two_face_map(wall_lightofs), "no lump"), camera)[0]:
+        problems.append("fine: a map without the lump is not drawn as without --fine")
     with tempfile.TemporaryDirectory() as tmp:
         write_png(os.path.join(tmp, "two-face.png"), image)
         with open(os.path.join(tmp, "two-face.png"), "rb") as f:
@@ -320,6 +365,7 @@ def main():
     parser.add_argument("--angles", type=float, nargs=2, metavar=("PITCH", "YAW"))
     parser.add_argument("--textures", metavar="DIR", help="the folder holding NAME.tga for each texture name")
     parser.add_argument("--size", default="640x480", metavar="WxH", help="the picture's size (default 640x480)")
+    parser.add_argument("--fine", action="store_true", help="draw the fine lightmaps (DECOUPLED_LM) where there are")
     parser.add_argument("--self-test", action="store_true", help="draw a generated two-face map and check it")
     args = parser.parse_args()
     if args.self_test:
@@ -343,7 +389,7 @@ def main():
         origin, pitch, yaw = CAMERAS[name]
     try:
         bsp = bspread.Bsp.read(args.bsp)
-        image, drawn, outside = draw(bsp, Camera(origin, pitch, yaw, width, height), args.textures)
+        image, drawn, outside = draw(bsp, Camera(origin, pitch, yaw, width, height), args.textures, args.fine)
     except (bspread.BspError, ValueError, OverflowError) as e:
         print(f"lightshot: {e}", file=sys.stderr)
         return 2

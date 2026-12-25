@@ -1,8 +1,10 @@
 """Reads a Quake II map file as Kingpin loads it (IBSP or QBSP, version 38), for the tools beside it and by hand:
 
     python -I tests/kingpin/tools/bspread.py FILE.bsp
+    python -I tests/kingpin/tools/bspread.py --self-test
 
-prints the layout and the record count of each lump, or the reason the file is refused (exit 1).
+prints the layout, the record count of each lump, the BSPX lumps and the fine lightmaps (DECOUPLED_LM), or the reason
+the file is refused (exit 1).
 
 The layout comes from the ident: IBSP has Quake II's records, QBSP the same 19 lumps with seven records wider (nodes,
 faces, leafs, leaf faces, leaf brushes, edges and brush sides: 32-bit numbers, a leaf's bounds as floats). Everything
@@ -11,13 +13,18 @@ read from a map is the same for both layouts.
 Every offset and length is checked before it is used: a file whose header or a lump lies outside the file, a lump that
 is not a whole number of records, or an index that points outside its lump is refused with a BspError naming what is
 wrong. The lumps may come in any order in the file, and a texture name may fill its 32 bytes with no terminating zero.
-Python 3.10 or later, standard library only.
+
+The BSPX directory after the lumps is read as the engine's BSP_ReadBspx reads it: "BSPX" at the end of the lump that
+ends last, rounded up to 4, a count, then per entry a 24-byte name, an offset and a length. A count that does not fit
+the file is a damaged directory, read as none; an entry outside the file is left out. Python 3.10 or later, standard
+library only.
 """
 import hashlib
 import math
 import os
 import struct
 import sys
+import tempfile
 from collections import namedtuple
 
 VERSION = 38
@@ -26,6 +33,10 @@ LUMPS = ("entities", "planes", "vertexes", "visibility", "nodes", "texinfo", "fa
 HEADER = struct.Struct("<4si" + "ii" * len(LUMPS))
 MAX_SIZE = 256 << 20    # bytes; a map the engine loads is far smaller
 CONTENTS_SOLID = 0x1
+BSPX_ENTRY = struct.Struct("<24sii")
+# a DECOUPLED_LM record: lmwidth, lmheight, offset into the lighting, then the world-to-lightmap rows s and t
+# (x, y, z, w)
+DECOUPLED_LM = struct.Struct("<HHi8f")
 
 Plane = namedtuple("Plane", "normal dist type")
 Node = namedtuple("Node", "planenum children mins maxs firstface numfaces")
@@ -37,6 +48,7 @@ Brush = namedtuple("Brush", "firstside numsides contents")
 Brushside = namedtuple("Brushside", "planenum texinfo")
 Area = namedtuple("Area", "numareaportals firstareaportal")
 Areaportal = namedtuple("Areaportal", "portalnum otherarea")
+FineLightmap = namedtuple("FineLightmap", "width height offset vecs")
 
 
 def _name(raw):
@@ -129,6 +141,7 @@ class Bsp:
         self.lighting = raw["lighting"]
         self.pop = raw["pop"]
         self.numclusters, self._visofs = self._read_vis_header()
+        self.bspx, self.bspx_damaged = self._read_bspx(data)
 
     @classmethod
     def read(cls, path):
@@ -141,6 +154,45 @@ class Bsp:
         except OSError as e:
             raise BspError(f"{path}: {e.strerror}") from None
         return cls(data, str(path))
+
+    def _read_bspx(self, data):
+        """the BSPX lumps by name (bytes) and whether the directory is damaged"""
+        at = max([HEADER.size] + [offset + length for offset, length in self.lumps.values()])
+        at += -at & 3
+        if len(data) - at < 4 or data[at:at + 4] != b"BSPX":
+            return {}, False
+        at += 4
+        if len(data) - at < 4:
+            return {}, True
+        count = struct.unpack_from("<i", data, at)[0]
+        at += 4
+        if count < 0 or count > (len(data) - at) // BSPX_ENTRY.size:
+            return {}, True
+        lumps = {}
+        for name, offset, length in BSPX_ENTRY.iter_unpack(data[at:at + count * BSPX_ENTRY.size]):
+            if offset >= 0 and length >= 0 and offset <= len(data) - length:
+                lumps.setdefault(_name(name), data[offset:offset + length])
+        return lumps, False
+
+    def styles(self, face):
+        """the light styles of a face record, up to the first 255"""
+        return face.styles[:face.styles.index(255)] if 255 in face.styles else face.styles
+
+    def fine_lightmaps(self):
+        """the DECOUPLED_LM records, one per face: None for a face whose record is -1 or fails a bound (a width or
+        height of 0, its styles' blocks outside the lighting lump, a matrix number not finite or an axis of zero);
+        None for the whole map without the lump or when its length is not 40 bytes per face"""
+        lump = self.bspx.get("DECOUPLED_LM")
+        if lump is None or len(lump) != DECOUPLED_LM.size * len(self.faces):
+            return None
+        records = []
+        for face, r in zip(self.faces, DECOUPLED_LM.iter_unpack(lump)):
+            width, height, offset, vecs = r[0], r[1], r[2], (r[3:7], r[7:11])
+            block = width * height * 3 * len(self.styles(face))
+            usable = (width > 0 and height > 0 and offset >= 0 and offset <= len(self.lighting) - block and
+                      all(math.isfinite(v) for v in r[3:]) and all(any(row[:3]) for row in vecs))
+            records.append(FineLightmap(width, height, offset, vecs) if usable else None)
+        return records
 
     def count(self, lump):
         """the number of records of a record lump, the number of bytes of the others"""
@@ -295,9 +347,86 @@ class Bsp:
         return self.record("texinfo", index, "texinfo")
 
 
+def build(lumps, bspx=None, ident=b"IBSP"):
+    """an IBSP or QBSP 38 file of lumps (name -> bytes, the others empty) in the order of LUMPS, then a BSPX
+    directory of the bspx lumps (name -> bytes) when there are any"""
+    data, directory = bytearray(HEADER.size), []
+    for name in LUMPS:
+        body = lumps.get(name, b"")
+        directory += [len(data), len(body)]
+        data += body
+    HEADER.pack_into(data, 0, ident, VERSION, *directory)
+    if bspx:
+        data += bytes(-len(data) & 3) + b"BSPX" + struct.pack("<i", len(bspx))
+        at = len(data) + BSPX_ENTRY.size * len(bspx)
+        for name, body in bspx.items():
+            data += BSPX_ENTRY.pack(name.encode("ascii"), at, len(body))
+            at += len(body)
+        data += b"".join(bspx.values())
+    return bytes(data)
+
+
+def fine_record(width, height, offset, size=8.0):
+    """a DECOUPLED_LM record of a face at z 0 facing up: s = x / size, t = y / size"""
+    return DECOUPLED_LM.pack(width, height, offset, 1 / size, 0, 0, 0, 0, 1 / size, 0, 0)
+
+
+def self_test():
+    problems = []
+
+    def check(what, ok):
+        if not ok:
+            problems.append(what)
+
+    # face 0 has one style, face 1 two; their fine lightmaps are 2 x 2 at 0 and 2 x 1 at 12
+    face = struct.Struct("<Hhihh4Bi")
+    faces = face.pack(0, 0, 0, 0, 0, 0, 255, 255, 255, 0) + face.pack(0, 0, 0, 0, 0, 0, 1, 255, 255, 12)
+    lumps = {"faces": faces, "lighting": bytes(24)}
+    good = fine_record(2, 2, 0) + fine_record(2, 1, 12)
+
+    plain = Bsp(build(lumps), "no BSPX")
+    check("no BSPX: none", (plain.bspx, plain.bspx_damaged, plain.fine_lightmaps()) == ({}, False, None))
+    fine = Bsp(build(lumps, {"DECOUPLED_LM": good, "OTHER": b"x"}), "DECOUPLED_LM").fine_lightmaps()
+    check("good records", fine is not None and [(r.width, r.height, r.offset) for r in fine] == [(2, 2, 0), (2, 1, 12)])
+    check("luxel size", fine is not None and fine[0].vecs[1][:3] == (0, 0.125, 0))
+    for what, second in (("a block past the lighting", fine_record(2, 1, 13)), ("width 0", fine_record(0, 1, 12)),
+                         ("a matrix number not finite", fine_record(2, 1, 12, math.nan)),
+                         ("offset -1", fine_record(2, 1, -1))):
+        fine = Bsp(build(lumps, {"DECOUPLED_LM": good[:40] + second}), what).fine_lightmaps()
+        check(what, fine is not None and fine[0] is not None and fine[1] is None)
+    short = Bsp(build(lumps, {"DECOUPLED_LM": good[:40]}), "short")
+    check("a lump not 40 bytes a face", short.fine_lightmaps() is None)
+
+    data = bytearray(build(lumps, {"DECOUPLED_LM": good}))
+    at = data.index(b"BSPX")
+    struct.pack_into("<i", data, at + 4, 1000)
+    damaged = Bsp(bytes(data), "count past the file")
+    check("a damaged directory: none", (damaged.bspx, damaged.bspx_damaged) == ({}, True))
+    struct.pack_into("<i", data, at + 4, 1)
+    struct.pack_into("<i", data, at + 8 + 28, len(data))
+    outside = Bsp(bytes(data), "entry outside the file")
+    check("an entry outside the file: left out", (outside.bspx, outside.bspx_damaged) == ({}, False))
+    try:
+        Bsp(build(lumps)[:HEADER.size - 1], "short header")
+        check("a short header is refused", False)
+    except BspError:
+        pass
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "fine.bsp")
+        with open(path, "wb") as f:
+            f.write(build(lumps, {"DECOUPLED_LM": good}))
+        check("read from a file", Bsp.read(path).fine_lightmaps() is not None)
+    for p in problems:
+        print(f"bspread self-test: {p}", file=sys.stderr)
+    print("bspread self-test: " + ("FAILED" if problems else "ok"))
+    return 1 if problems else 0
+
+
 def main(argv):
+    if argv[1:] == ["--self-test"]:
+        return self_test()
     if len(argv) != 2:
-        print("usage: bspread.py FILE.bsp", file=sys.stderr)
+        print("usage: bspread.py FILE.bsp | --self-test", file=sys.stderr)
         return 2
     try:
         bsp = Bsp.read(argv[1])
@@ -308,6 +437,16 @@ def main(argv):
     for lump in LUMPS:
         offset, length = bsp.lumps[lump]
         print(f"{lump:12} {bsp.count(lump):8}  (offset {offset}, {length} bytes)")
+    if bsp.bspx_damaged:
+        print("BSPX         damaged directory, read as none")
+    for name, body in sorted(bsp.bspx.items()):
+        print(f"BSPX         {name} ({len(body)} bytes)")
+    fine = bsp.fine_lightmaps()
+    if fine is not None:
+        sizes = sorted({round(1 / math.hypot(*r.vecs[0][:3]), 3) for r in fine if r})
+        print(f"fine         {sum(1 for r in fine if r)} of {len(fine)} faces, luxel sizes {sizes}")
+    elif "DECOUPLED_LM" in bsp.bspx:
+        print("fine         DECOUPLED_LM is not 40 bytes per face: none read")
     return 0
 
 
