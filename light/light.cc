@@ -803,6 +803,13 @@ static void LightWorld(bspdata_t *bspdata, const fs::path &source, bool forcedsc
         bspdata->bspx.transfer("LMSHIFT", shifts);
     }
 
+    if (auto it = bspdata->bspx.entries.find("LMSHIFT");
+        it != bspdata->bspx.entries.end() &&
+        (it->second.size() != bsp.dfaces.size() || std::ranges::any_of(it->second, [](uint8_t s) { return s > 30; }))) {
+        logging::print("WARNING: LMSHIFT lump ignored: it needs one shift from 0 to 30 per face\n");
+        bspdata->bspx.entries.erase(it);
+    }
+
     auto lmshift_lump = bspdata->bspx.entries.find("LMSHIFT");
 
     if (lmshift_lump == bspdata->bspx.entries.end() && !(light_options.write_litfile & lightfile_t::lit2) &&
