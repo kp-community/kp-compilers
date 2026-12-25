@@ -320,14 +320,6 @@ TEST_F(kingpinLightKeys, brushModelMinlightFloor)
     EXPECT_LE(darkest, 26);
 }
 
-// _sun_surface in a form other than red green blue is noted and ignored
-TEST_F(kingpinLightKeys, sunSurfaceOtherForms)
-{
-    const auto plain = lightmap("plain", room(room_light, {}, {}, true));
-    EXPECT_EQ(plain, lightmap("four", room(room_light, kv("_sun_surface", "200 1 0.5 0.5"), {}, true)));
-    EXPECT_EQ(1, KingpinLogCount("key \"_sun_surface\" \"200 1 0.5 0.5\" on worldspawn is not supported yet"));
-}
-
 TEST_F(kingpinLightKeys, sunKeys)
 {
     const std::string sun = kv("_sun_light", "150") + kv("_sun_color", "1 1 0.5");
@@ -342,9 +334,10 @@ TEST_F(kingpinLightKeys, sunKeys)
     const std::string sun2 = kv("_sun2_light", "150") + kv("_sun2_color", "1 1 0.5") + kv("_sun2_angle", "0 -90");
     const auto second = lightmap("sun2", room(room_light, sun2, {}, true));
     EXPECT_EQ(angle, second);
-    EXPECT_EQ(second,
-        lightmap("upstream", room(room_light, kv("sun2", "150") + kv("sun2_color", "1 1 0.5") +
-            kv("sun2_mangle", "0 -90 0"), {}, true)));
+    // upstream's names cast the same sun but are not sun keys: alone they leave the sky's own light on
+    const std::string upstream = kv("sun2", "150") + kv("sun2_color", "1 1 0.5") + kv("sun2_mangle", "0 -90 0");
+    EXPECT_EQ(second, lightmap("upstream", room(room_light, upstream + kv("_sun_light", "0"), {}, true)));
+    EXPECT_GT(total(lightmap("upstream_alone", room(room_light, upstream, {}, true))), total(second));
     EXPECT_EQ(second, lightmap("vector2", room(room_light,
         kv("_sun2_light", "150") + kv("_sun2_color", "1 1 0.5") + kv("_sun2_vector", "0 0 -1"), {}, true)));
     // _sun2 is a target, not a brightness: the second sun straight down at the default strength, 200
@@ -353,9 +346,11 @@ TEST_F(kingpinLightKeys, sunKeys)
     EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sun2\" \"150\": no light aims it at an entity of that name; the sun "
                                  "shines straight down; ignored beside it: \"sun2_mangle\""));
     EXPECT_EQ(0, KingpinLogCount("key \"_sun2\" on worldspawn is not supported yet"));
-    // no sun with a strength and neither a target nor a direction key
-    EXPECT_EQ(plain, lightmap("nodirection", room(room_light, sun, {}, true)));
-    EXPECT_EQ(plain, lightmap("nodirection2", room(room_light, kv("_sun2_light", "150"), {}, true)));
+    // no sun with a strength and neither a target nor a direction key; the sky's own light goes all the same
+    const auto dark = lightmap("dark", room(room_light, kv("_sun_angle", "0 90"), {}, true));
+    EXPECT_LT(total(dark), total(plain));
+    EXPECT_EQ(dark, lightmap("nodirection", room(room_light, sun, {}, true)));
+    EXPECT_EQ(dark, lightmap("nodirection2", room(room_light, kv("_sun2_light", "150"), {}, true)));
 }
 
 // the strength of a sun without its strength key, or with 0 there
@@ -379,6 +374,12 @@ static std::string aiming(const std::string &name, const std::string &origin, co
 {
     return "{\n" + kv("classname", classname) + kv("origin", origin) + kv("target", name) +
            (classname == "light" ? kv("light", "1") : "") + "}\n";
+}
+
+// the sun room under a sun that reaches nothing (shining upward): the sky's own light is off
+static luxels_t dark_room(const std::string &name)
+{
+    return sun_room(name, kv("_sun_angle", "0 90"));
 }
 
 // lights aimed at sunpt (400 96 64): yaw 0 pitch -45, yaw 270 pitch -45, yaw 90 pitch -63.43495
@@ -432,7 +433,7 @@ TEST_F(kingpinLightKeys, sunTargetStraightDown)
 {
     const std::string light = kv("_sun_light", "150");
     const auto down = sun_room("down", light + kv("_sun_angle", "0 -90"));
-    EXPECT_GT(total(down), total(sun_room("plain", {})));
+    EXPECT_GT(total(down), total(dark_room("dark")));
     const auto aimed = sun_room("aimed", light + kv("_sun_angle", "0 -60"));
     EXPECT_NE(aimed.data, down.data);
     EXPECT_EQ(down.data, sun_room("sun", light + kv("_sun", "sunpt")).data);
@@ -465,25 +466,25 @@ TEST_F(kingpinLightKeys, sunTargetStraightDown)
 // command line is taken as given
 TEST_F(kingpinLightKeys, sunDefaultStrength)
 {
-    const auto plain = sun_room("plain", {});
+    const auto dark = dark_room("dark");
     const auto target = sun_room("target", kv("_sun", "sunpt"));
-    EXPECT_GT(total(target), total(plain));
+    EXPECT_GT(total(target), total(dark));
     EXPECT_EQ(target.data, sun_room("down", kv("_sun_light", default_sun_light) + kv("_sun_angle", "0 -90")).data);
     EXPECT_EQ(target.data, sun_room("zero", kv("_sun", "sunpt") + kv("_sun_light", "0")).data);
     const auto aimed = sun_room("aimed", kv("_sun_angle", "0 -60"));
     EXPECT_EQ(
         aimed.data, sun_room("aimed_light", kv("_sun_angle", "0 -60") + kv("_sun_light", default_sun_light)).data);
     EXPECT_EQ(aimed.data, sun_room("aimed_zero", kv("_sun_angle", "0 -60") + kv("_sun_light", "0")).data);
-    EXPECT_EQ(plain.data, sun_room("light_only", kv("_sun_light", "150")).data);
+    EXPECT_EQ(dark.data, sun_room("light_only", kv("_sun_light", "150")).data);
     EXPECT_EQ(sun_room("down50", kv("_sun_light", "50") + kv("_sun_angle", "0 -90")).data,
         sun_room("command50", kv("_sun", "sunpt"), {"-sunlight", "50"}).data);
-    EXPECT_EQ(plain.data, sun_room("command0", kv("_sun", "sunpt"), {"-sunlight", "0"}).data);
+    EXPECT_EQ(dark.data, sun_room("command0", kv("_sun", "sunpt"), {"-sunlight", "0"}).data);
 }
 
 // _sun2 or _sun2_target casts a second sun straight down, whatever it names; it follows the first sun's rule
 TEST_F(kingpinLightKeys, sun2Target)
 {
-    const auto plain = sun_room("plain", {});
+    const auto dark = dark_room("dark");
     const auto second = sun_room("second", kv("_sun2", "sunpt"));
     EXPECT_EQ(sun_room("first", kv("_sun", "sunpt")).data, second.data);
     EXPECT_EQ(second.data, sun_room("second_target", kv("_sun2_target", "sunpt")).data);
@@ -505,9 +506,116 @@ TEST_F(kingpinLightKeys, sun2Target)
         sun_room("aimed2_150", kv("_sun2_angle", "0 -60") + kv("_sun2_light", "150")).data);
     // red only (the clamp keeps the hue, so green and blue may lose a little where red is clamped)
     const auto red = sun_room("red", kv("_sun2", "sunpt") + kv("_sun2_color", "1 0 0"));
-    EXPECT_GT(total(red, 0), total(plain, 0) + (total(second, 0) - total(plain, 0)) / 2);
-    EXPECT_NEAR(double(total(red, 1)), double(total(plain, 1)), total(plain, 1) * 0.02);
-    EXPECT_NEAR(double(total(red, 2)), double(total(plain, 2)), total(plain, 2) * 0.02);
+    EXPECT_GT(total(red, 0), total(dark, 0) + (total(second, 0) - total(dark, 0)) / 2);
+    EXPECT_NEAR(double(total(red, 1)), double(total(dark, 1)), total(dark, 1) * 0.02);
+    EXPECT_NEAR(double(total(red, 2)), double(total(dark, 2)), total(dark, 2) * 0.02);
+}
+
+// the sky window map at another value, or SKY without LIGHT (value "")
+static std::string sky_value_map(const std::string &map, const std::string &value)
+{
+    return replaced(
+        map, "kpc/sky 0 0 0 1 1 0 5 100", value.empty() ? "kpc/sky 0 0 0 1 1 0 4 0" : "kpc/sky 0 0 0 1 1 0 5 " + value);
+}
+
+// each face's lightmap of the map written as name.map, compiled and lit with light_args
+static std::vector<std::vector<uint8_t>> faces(
+    const std::string &name, const std::string &map, const std::vector<std::string> &light_args = {})
+{
+    return KingpinFaceLightmaps(lit(name, map, light_args).data);
+}
+
+// the room with its whole ceiling a lit sky of value 100, without its light, with the worldspawn keys
+static std::string open_room(const std::string &world_keys)
+{
+    const std::string map = replaced(room(room_light, world_keys),
+        KingpinBox({-16, -16, 256}, {528, 528, 272}, "kpc/floor 0 0 0 1 1 0 0 0"),
+        KingpinBox({-16, -16, 256}, {528, 528, 272}, "kpc/sky 0 0 0 1 1 0 5 100"));
+    return replaced(map, "\"classname\" \"light\"", "\"classname\" \"info_null\"");
+}
+
+// the lit sky faces' own light follows the sun keys, _sun_ambient and _sun_surface (observed from the original tools'
+// output): without _sun_surface, off beside a sun key (_sun_light alone among them) or _sun_ambient; one number, that
+// value in place of the face's beside a sun key, else off; three numbers, on beside anything, at the face's value in
+// their hue when none is above 1, else at the largest
+TEST_F(kingpinLightKeys, sunSurfaceTable)
+{
+    const std::string sky = room(room_light, {}, {}, true);
+    const auto plain = lightmap("plain", sky);
+    const std::string light = kv("_sun_light", "150");
+    // a sun that reaches nothing (shining upward)
+    const std::string up = kv("_sun_angle", "0 90");
+
+    // off: equal to the window as SKY without LIGHT, under the same keys
+    for (const std::string &keys : {light, up, kv("_sun_surface", "50"), light + kv("_sun_surface", "0")}) {
+        const std::string map = room(room_light, keys, {}, true);
+        EXPECT_EQ(faces("unlit", sky_value_map(map, "")), faces("off", map)) << keys;
+    }
+    const std::string level = kv("_sun_ambient", "20");
+    EXPECT_EQ(faces("level", room(room_light, level, {}, true)),
+        faces("level50", room(room_light, level + kv("_sun_surface", "50"), {}, true)));
+
+    // one number beside a sun key: that value in place of the face's; _sky_surface the same
+    const auto at50 = lightmap("at50", room(room_light, light + kv("_sun_surface", "50"), {}, true));
+    EXPECT_NE(at50, plain);
+    EXPECT_EQ(at50, lightmap("value50", sky_value_map(sky, "50")));
+    EXPECT_EQ(at50.data, lightmap("sky50", room(room_light, light + kv("_sky_surface", "50"), {}, true)).data);
+
+    // three numbers, on beside a sun key: grey and zero at the face's value in white; above 1, each its channel's
+    // value (any grey is that value)
+    for (const char *grey : {"1 1 1", "0.5 0.5 0.5", "0 0 0"}) {
+        EXPECT_EQ(plain, lightmap("grey", room(room_light, light + kv("_sun_surface", grey), {}, true))) << grey;
+    }
+    const std::vector<std::string> classic{"-classic"};
+    const auto value64 = face_luxels(lit("value64", sky_value_map(sky, "64"), classic).data);
+    EXPECT_EQ(
+        value64, face_luxels(lit("grey64", room(room_light, kv("_sun_surface", "64 64 64"), {}, true), classic).data));
+    EXPECT_EQ(value64,
+        face_luxels(lit("grey64_up", room(room_light, up + kv("_sun_surface", "64 64 64"), {}, true), classic).data));
+}
+
+// _sun_surface in another form (not one or three numbers from 0 to 1,000,000) is noted, once per run, and ignored
+TEST_F(kingpinLightKeys, sunSurfaceBounds)
+{
+    const auto plain = lightmap("plain", room(room_light, {}, {}, true));
+    for (const char *value : {"1 1", "200 1 0.5 0.5", "-1 0 0", "2000000 0 0", "x"}) {
+        EXPECT_EQ(plain.data, lightmap("bad", room(room_light, kv("_sun_surface", value), {}, true)).data) << value;
+        EXPECT_EQ(1, KingpinLogCount("key \"_sun_surface\" \"" + std::string(value) +
+                                     "\" on worldspawn is not supported yet in that form; ignored"))
+            << value;
+    }
+    EXPECT_EQ(lightmap("light", room(room_light, kv("_sun_light", "150"), {}, true)).data,
+        lightmap("light_bad", room(room_light, kv("_sun_light", "150") + kv("_sun_surface", "1 1"), {}, true)).data);
+}
+
+// beside _sun_ambient the sky's own light follows _sun_surface and the level adds (observed from the original tools'
+// output): in the open room at -bounce 0, each luxel within 1 of the sum of the two runs that each have one of them
+TEST_F(kingpinLightKeys, sunSurfaceWithLevel)
+{
+    const std::vector<std::string> direct{"-bounce", "0"};
+    const auto sum_of = [](const luxels_t &a, const luxels_t &b, const luxels_t &minus) {
+        luxels_t sum{a.data};
+        for (size_t i = 0; i < sum.data.size() && i < b.data.size() && i < minus.data.size(); i++) {
+            sum.data[i] = uint8_t(std::clamp(int(a.data[i]) + b.data[i] - minus.data[i], 0, 255));
+        }
+        return sum;
+    };
+    const auto room_lit = [&](const std::string &name, const std::string &keys) {
+        return face_luxels(lit(name, open_room(keys), direct).data);
+    };
+    const std::string level = kv("_sun_ambient", "20");
+    const luxels_t none = room_lit("none", kv("_sun_surface", "0"));
+
+    // three numbers and no sun key: the sky in their hue, and the level
+    const std::string hue = kv("_sun_surface", "1 0.5 0.25");
+    EXPECT_EQ(room_lit("level_hue", level + hue), sum_of(room_lit("level", level), room_lit("hue", hue), none));
+
+    // a sun, the level and one number at the sky's value: the sun and that sky, and the level (a sun of 100 keeps the
+    // sums clear of the luxels' ceiling, which a supersampled luxel reaches in part before it is averaged)
+    const std::string sun = kv("_sun_angle", "0 -60") + kv("_sun_light", "100");
+    const std::string at100 = kv("_sun_surface", "100");
+    EXPECT_EQ(room_lit("sun_level_100", sun + level + at100),
+        sum_of(room_lit("sun_100", sun + at100), room_lit("sun_level", sun + level), room_lit("sun", sun)));
 }
 
 // _sun3 and _sun4 (or their _target forms; a key and its _target form are one sun) each cast a sun of their own,
@@ -547,7 +655,7 @@ TEST_F(kingpinLightKeys, furtherSuns)
     // beside a first and a second sun aimed elsewhere, at -bounce 0: brighter where the third sun reaches, equal
     // elsewhere
     const std::string two = direct_only + kv("_sun_angle", "0 -45") + kv("_sun2_angle", "90 -63.43495");
-    const auto none = sun_room("none", direct_only, {}, yaw270);
+    const auto none = sun_room("none", direct_only + kv("_sun_angle", "0 90"), {}, yaw270);
     const auto alone = sun_room("third_alone", direct_only + kv("_sun3", "sunpt"), {}, yaw270);
     const auto suns2 = sun_room("suns2", two, {}, yaw270);
     const auto suns3 = sun_room("suns3", two + kv("_sun3", "sunpt"), {}, yaw270);

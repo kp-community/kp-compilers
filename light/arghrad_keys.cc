@@ -38,10 +38,16 @@
 // | _minlight (worldspawn)                           | added to every luxel, as light; kpc-bsp's copy undone        |
 // | _ambient, _minlight beside light, _minlight      | ignored with a warning                                       |
 // |   beside _ambient (worldspawn)                   |                                                              |
-// | _sun_surface, _sky_surface (worldspawn)          | upstream's red green blue form; other forms noted, ignored   |
+// | _sun_surface, _sky_surface (worldspawn)          | the lit sky faces' own light, with the sun keys and          |
+// |                                                  |   _sun_ambient: absent, off beside a sun key or              |
+// |                                                  |   _sun_ambient, else at each face's value; one number, at    |
+// |                                                  |   that value in place of each face's beside a sun key, else  |
+// |                                                  |   off; red green blue, on in that hue (a grey or zero colour |
+// |                                                  |   white), at each face's value when no number is above 1,    |
+// |                                                  |   else at the largest. Other forms noted, ignored            |
 // | _sun_ambient (worldspawn)                        | a flat level, the key's value in luxel bytes, on what sees a |
-// |                                                  |   lit sky face, in place of the sky faces' own light; number |
-// |                                                  |   or red green blue                                          |
+// |                                                  |   lit sky face, beside the sky faces' own light as           |
+// |                                                  |   _sun_surface has it; number or red green blue              |
 // | _sky_ambient (worldspawn)                        | noted, ignored                                               |
 // | _sun, _sun_target (worldspawn)                   | names an entity by its targetname: the sun shines from the   |
 // |                                                  |   last light whose target is that name toward the first      |
@@ -96,6 +102,14 @@ static const std::set<std::string> worldspawn_keys{"_ambient", "_sun", "_sun_tar
 // the original tools' output)
 static constexpr std::array<std::array<const char *, 3>, 2> further_suns{
     {{"_sun3", "_sun3_target", "_sun3_light"}, {"_sun4", "_sun4_target", "_sun4_light"}}};
+// the worldspawn keys that turn the lit sky faces' own light off, or with a one-number _sun_surface give it that
+// value; _sun_light alone among them (observed from the original tools' output; the second sun's other keys and the
+// further suns by analogy)
+static const std::set<std::string> sun_keys{"_sun_light", "_sun_angle", "_sun_mangle", "_sun_vector", "_sun",
+    "_sun_target", "_sun2", "_sun2_target", "_sun2_light", "_sun2_angle", "_sun2_vector", "_sun3", "_sun4",
+    "_sun3_target", "_sun4_target"};
+// the largest number _sun_surface takes
+static constexpr double max_sky_surface = 1'000'000;
 // the strength of a sun without its strength key, or with 0 there (observed from the original tools' output)
 static constexpr float default_sun_light = 200;
 // keys not supported yet, noted once
@@ -332,6 +346,42 @@ static void add_sun(const qvec3f &mangle, float strength)
     sun.suntexture_value = nullptr;
 }
 
+// the lit sky faces' own light, from _sun_surface (or _sky_surface), the sun keys and whether there is a _sun_ambient
+// level: none (off), 0 (each face's own value) or a value in place of each face's (observed from the original tools'
+// output). Without the key: off beside a sun key or a level, else 0. One number: that value beside a sun key, else
+// (and for 0) off. Three numbers: on whatever is beside them, in their hue (the MAP value of sky_surface, brightest
+// channel to full, a grey or zero colour white), at 0 when none is above 1, else at the largest. Any other form (not
+// one or three numbers from 0 to max_sky_surface) is noted and the key ignored
+static std::optional<float> sky_value(const entdict_t &world, bool level)
+{
+    const bool sun =
+        std::any_of(sun_keys.begin(), sun_keys.end(), [&](const std::string &key) { return world.has(key); });
+    const char *key = world.has("_sun_surface") ? "_sun_surface" : world.has("_sky_surface") ? "_sky_surface" : nullptr;
+    std::optional<std::vector<double>> v;
+    if (key) {
+        v = numbers(world.get(key));
+        if (!v || (v->size() != 1 && v->size() != 3) ||
+            std::any_of(v->begin(), v->end(), [](double x) { return x < 0 || x > max_sky_surface; })) {
+            logging::print(
+                "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, world.get(key));
+            v.reset();
+        }
+    }
+    if (!v || v->size() == 1) {
+        reset_map_value(light_options.sky_surface);
+    }
+    if (!v) {
+        return sun || level ? std::nullopt : std::optional<float>(0.f);
+    }
+    if (v->size() == 1) {
+        return sun && v->at(0) > 0 ? std::optional<float>(static_cast<float>(v->at(0))) : std::nullopt;
+    }
+    const qvec3f colour(static_cast<float>(v->at(0)), static_cast<float>(v->at(1)), static_cast<float>(v->at(2)));
+    const float most = qv::max(colour);
+    light_options.sky_surface.set_value(most > 0 ? colour / most : qvec3f(1, 1, 1), settings::source::MAP);
+    return most > 1 ? most : 0.f;
+}
+
 void light_worldspawn(const mbsp_t *bsp)
 {
     if (bsp->loadversion->game != &gamedef_kingpin) {
@@ -402,12 +452,6 @@ void light_worldspawn(const mbsp_t *bsp)
                 settings::setting_error::NONE) {
                 warn_worldspawn(key, value);
             }
-        } else if (key == "_sun_surface" || key == "_sky_surface") {
-            if (const auto v = numbers(value); !v || v->size() != 3) {
-                logging::print(
-                    "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, value);
-                reset_map_value(light_options.sky_surface);
-            }
         } else if (key == "_sun_vector" || key == "_sun2_vector") {
             const auto v = numbers(value);
             const auto mangle = v && v->size() == 3 ? mangle_toward({v->at(0), v->at(1), v->at(2)}) : std::nullopt;
@@ -445,10 +489,8 @@ void light_worldspawn(const mbsp_t *bsp)
         add_sun(aim(world, target, {}), strength);
         check_sun(bsp);
     }
-    // with _sun_ambient (an all-zero level is no key) the lit sky faces give no light of their own; else each lights
-    // at its own value
-    const bool ambient = level && *level != qvec3f{};
-    sky_pieces(bsp, level, ambient ? std::nullopt : std::optional<float>(0.f));
+    // an all-zero _sun_ambient is no level
+    sky_pieces(bsp, level, sky_value(world, level && *level != qvec3f{}));
 }
 
 static void warn_light(const light_t &light, const std::string &key, const std::string &value)
