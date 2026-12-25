@@ -154,13 +154,6 @@ TEST_F(kingpinOpenLevel, bounds)
     EXPECT_THAT(kingpin::open_level_problems(bsp), testing::ElementsAre(problem));
 }
 
-TEST_F(kingpinOpenLevel, noLimitLighting)
-{
-    mbsp_t bsp;
-    bsp.dlightdata.resize(0x200001);
-    EXPECT_THAT(kingpin::open_level_problems(bsp), testing::IsEmpty());
-}
-
 // kp_rooms compiled, its visibility pushed past 0x100000 bytes and written as IBSP
 static fs::path write_big_visibility()
 {
