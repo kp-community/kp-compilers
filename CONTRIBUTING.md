@@ -72,13 +72,23 @@ entity lump.
 
 For a final build run `kpc-light -extra4` (4 x 4 supersampling; about three times the light time: 0.7 s against 0.2 s
 on kp_light_scene, `-threads 4`), adding `-emissivequality HIGH` for a map lit mostly by surface lights and
-`-sunsamples 256` for one that uses `_sun_ambient` or `_sunlight_penumbra`. Soft light is the map's to ask for:
+`-sunsamples 256` for one that uses `_sunlight_penumbra`. Soft light is the map's to ask for:
 worldspawn `_sunlight_penumbra N` spreads the sun over N degrees; `_deviance N` (units) with `_samples M` on a light
 softens its shadows and keeps its brightness; worldspawn `_phong_angle N` smooths the lighting across edges between
 faces less than N degrees apart. `-nocurve` turns the Phong shading off, on tagged faces and under `_phong_angle` alike,
 but the luxels along a smoothed edge still take their light from the face across it, so the lightmaps are not those of
-a map without smoothing. `_sun_ambient` and `_sky_ambient` are upstream's sky dome through lit sky faces
-(`_sunlight2`), far weaker indoors than the original light's.
+a map without smoothing.
+
+`_sun_ambient N` (or red green blue, 0 to 255; all 0 is no key) lights every surface that sees a lit sky face (SKY and
+LIGHT with a value) with a flat N, in place of the sky faces' own light, before bounce, as the original light does. How
+much sky is seen, from where and how far does not matter. A world brush blocks it; a brush entity does not. With
+`_sun_ambient` set, the light grid (`-lightgrid`) has neither the level nor the sky faces' own light. Upstream's
+`_sunlight2` is the soft sky dome, and takes dirt as upstream's does. `_sky_ambient` is ignored, as in the original.
+
+Sunlight through a sky opening lights the opening's outline. The original lit about 96 units beyond it on every side;
+enlarge the opening or raise `_sun_light` for that look, and use `_sunlight_penumbra` for a soft edge. `-classic`
+lights each luxel from one sample, as the original did without `-extra`; a shadow edge that lies exactly on the luxel
+grid can then fall a luxel short, and `-classic -extra` gives the smooth edge.
 
 `kpc-light -world_units_per_luxel N`, or worldspawn or brush-entity `_world_units_per_luxel` (4 to 128 units), writes
 fine lightmaps beside the 16-unit ones; only an engine that reads them draws them. The option wins over the worldspawn
