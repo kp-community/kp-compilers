@@ -415,3 +415,53 @@ TEST_F(kingpinLightmaps, lmshiftBounded)
         EXPECT_EQ(total, data.dlightdata.size());
     }
 }
+
+// a face whose texture axes span no volume with its normal is left without a lightmap, with and without fine
+// lightmaps, and the rest of the map is lit
+TEST_F(kingpinLightmaps, degenerateAxesUnlit)
+{
+    auto [bsp, data] = KingpinCompileText(
+        "degenerate_axes.map", KingpinRoomMap(KingpinBox({192, 192, 0}, {320, 320, 64}, "kpc/floor 3 5 0 1 1 0 0 0")));
+    const mtexinfo_t *top = KingpinFaceTexinfo(data, {256, 256, 64}, {0, 0, 1});
+    ASSERT_NE(top, nullptr);
+    const ptrdiff_t texinfo = top - data.texinfo.data();
+    bspdata_t bspdata;
+    LoadBSPFile(bsp, &bspdata);
+    texvecf &vecs = std::get<q2bsp_t>(bspdata.bsp).texinfo.at(texinfo).vecs;
+    vecs.set_row(0, {1, 0, 0, 0});
+    vecs.set_row(1, {0, 0, -1, 0});
+    WriteBSPFile(bsp, &bspdata);
+
+    size_t warnings = 0;
+    for (const std::vector<std::string> &extra :
+        std::vector<std::vector<std::string>>{{}, {"-world_units_per_luxel", "8"}}) {
+        SCOPED_TRACE(extra.size());
+        std::vector<std::string> args{"-noverbose", "-path", KingpinMapsDir().string()};
+        args.insert(args.end(), extra.begin(), extra.end());
+        args.push_back(bsp.string());
+        EXPECT_EQ(kpc_light_main(args), 0);
+        const mbsp_t lit = KingpinLoad(bsp);
+        const auto records = fine_records(bsp, lit);
+        size_t edited = 0;
+        for (size_t i = 0; i < lit.dfaces.size(); i++) {
+            const mface_t &face = lit.dfaces[i];
+            if (face.texinfo != texinfo) {
+                continue;
+            }
+            SCOPED_TRACE(i);
+            edited++;
+            EXPECT_EQ(face.lightofs, -1);
+            EXPECT_TRUE(std::ranges::all_of(face.styles, [](uint8_t style) { return style == 255; }));
+            if (!extra.empty()) {
+                ASSERT_EQ(records.size(), lit.dfaces.size());
+                EXPECT_EQ(records[i].offset, -1);
+            }
+        }
+        EXPECT_GE(edited, 1u);
+        const mface_t *floor = BSP_FindFaceAtPoint(&lit, &lit.dmodels.at(0), {256, 100, 0}, {0, 0, 1});
+        ASSERT_NE(floor, nullptr);
+        EXPECT_GE(floor->lightofs, 0);
+        warnings += edited;
+        EXPECT_EQ(KingpinLogCount("Bad texture axes on face"), warnings);
+    }
+}

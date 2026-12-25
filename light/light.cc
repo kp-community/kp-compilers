@@ -850,7 +850,7 @@ static void LightWorld(bspdata_t *bspdata, const fs::path &source, bool forcedsc
 
     logging::header("Direct Lighting"); // mxd
     logging::parallel_for(static_cast<size_t>(0), bsp.dfaces.size(), [&bsp](size_t i) {
-        if (Face_IsLightmapped(&bsp, &bsp.dfaces[i])) {
+        if (Face_IsLightmapped(&bsp, &bsp.dfaces[i]) && light_surfaces[i].face) {
 #if defined(HAVE_EMBREE) && defined(__SSE2__)
             _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
 #endif
@@ -871,7 +871,7 @@ static void LightWorld(bspdata_t *bspdata, const fs::path &source, bool forcedsc
             logging::header(fmt::format("Indirect Lighting (pass {0})", i).c_str()); // mxd
 
             logging::parallel_for(static_cast<size_t>(0), bsp.dfaces.size(), [i, &bsp](size_t f) {
-                if (Face_IsLightmapped(&bsp, &bsp.dfaces[f])) {
+                if (Face_IsLightmapped(&bsp, &bsp.dfaces[f]) && light_surfaces[f].face) {
 #if defined(HAVE_EMBREE) && defined(__SSE2__)
                     _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
 #endif
@@ -885,7 +885,7 @@ static void LightWorld(bspdata_t *bspdata, const fs::path &source, bool forcedsc
     if (!light_options.nolighting.value()) {
         logging::header("Post-Processing"); // mxd
         logging::parallel_for(static_cast<size_t>(0), bsp.dfaces.size(), [&bsp](size_t i) {
-            if (Face_IsLightmapped(&bsp, &bsp.dfaces[i])) {
+            if (Face_IsLightmapped(&bsp, &bsp.dfaces[i]) && light_surfaces[i].face) {
 #if defined(HAVE_EMBREE) && defined(__SSE2__)
                 _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
 #endif

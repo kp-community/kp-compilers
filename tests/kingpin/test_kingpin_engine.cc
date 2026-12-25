@@ -78,6 +78,33 @@ TEST_F(kingpinEngine, lightmapFacts)
     EXPECT_NE(body.find("4 * MAX_MAP_LIGHTING"), std::string::npos) << body;
 }
 
+// a face with lightofs -1 has no lightmap, and the renderer draws it at full brightness (fact_unlit_face)
+TEST_F(kingpinEngine, unlitFace)
+{
+    const char *dir = std::getenv("KP_ENGINE_DIR");
+    if (!dir) {
+        GTEST_SKIP() << "KP_ENGINE_DIR is not set";
+    }
+    const fs::path engine(dir);
+
+    const std::string gl_model = engine_text(engine / "ref_gl" / "gl_model.c");
+    const size_t samples = gl_model.find("static byte *Mod_FaceSamples");
+    ASSERT_NE(samples, std::string::npos);
+    const std::string samples_body = gl_model.substr(samples, gl_model.find("\n}", samples) - samples);
+    const size_t none = samples_body.find("lightOffset == -1");
+    ASSERT_NE(none, std::string::npos) << samples_body;
+    EXPECT_NE(samples_body.find("return NULL", none), std::string::npos) << samples_body;
+
+    const std::string gl_light = engine_text(engine / "ref_gl" / "gl_light.c");
+    const size_t build = gl_light.find("void R_BuildLightMap");
+    ASSERT_NE(build, std::string::npos);
+    const std::string build_body = gl_light.substr(build, gl_light.find("\n}", build) - build);
+    const size_t no_samples = build_body.find("if (!surf->samples)");
+    ASSERT_NE(no_samples, std::string::npos) << build_body;
+    const std::string fill = build_body.substr(no_samples, build_body.find('}', no_samples) - no_samples);
+    EXPECT_NE(fill.find("= 255"), std::string::npos) << fill;
+}
+
 // a junior (a light that lights models) takes its colour as three floats after its origin, and the renderer uses it
 // where it uses a dynamic light's colour, which is on 0-1: the scale kpc-bsp writes a light's _color on
 TEST_F(kingpinEngine, juniorColor)
