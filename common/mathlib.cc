@@ -341,7 +341,7 @@ std::pair<int, qvec3f> ClosestPointOnPolyBoundary(const std::vector<qvec3f> &pol
         const qvec3f c = ClosestPointOnLineSegment(p0, p1, point);
         const float distToC = qv::length(c - point);
 
-        if (distToC < bestDist) {
+        if (bestI == -1 || distToC < bestDist) {
             bestI = i;
             bestDist = distToC;
             bestPointOnPoly = c;
