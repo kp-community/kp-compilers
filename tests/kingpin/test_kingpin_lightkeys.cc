@@ -83,16 +83,17 @@ struct luxels_t
     std::vector<uint8_t> data;
 };
 
-// bsp's lightmaps
-static luxels_t face_luxels(const mbsp_t &bsp)
+// bsp's lightmaps; without the lit sky faces' own when lit_sky is false
+static luxels_t face_luxels(const mbsp_t &bsp, bool lit_sky = true)
 {
     std::set<int32_t> starts{static_cast<int32_t>(bsp.dlightdata.size())};
     for (const mface_t &face : bsp.dfaces) {
         starts.insert(face.lightofs);
     }
+    constexpr int sky_light = Q2_SURF_SKY | Q2_SURF_LIGHT;
     luxels_t luxels;
     for (const mface_t &face : bsp.dfaces) {
-        if (face.lightofs >= 0) {
+        if (face.lightofs >= 0 && (lit_sky || (Face_Texinfo(&bsp, &face)->flags.native_q2 & sky_light) != sky_light)) {
             luxels.data.insert(luxels.data.end(), bsp.dlightdata.begin() + face.lightofs,
                 bsp.dlightdata.begin() + *starts.upper_bound(face.lightofs));
         }
@@ -547,11 +548,16 @@ TEST_F(kingpinLightKeys, sunColourLaw)
         sun("command", kv("_sun_light", "100") + kv("_sun_angle", "0 -90"), {"-sunlight_color", "1", "1", "1"}).data);
 }
 
-// the sky window map at another value, or SKY without LIGHT (value "")
-static std::string sky_value_map(const std::string &map, const std::string &value)
+// the sky window map with every side of its sky at another value, or SKY without LIGHT (value "")
+static std::string sky_value_map(std::string map, const std::string &value)
 {
-    return replaced(
-        map, "kpc/sky 0 0 0 1 1 0 5 100", value.empty() ? "kpc/sky 0 0 0 1 1 0 4 0" : "kpc/sky 0 0 0 1 1 0 5 " + value);
+    const std::string from = "kpc/sky 0 0 0 1 1 0 5 100";
+    const std::string to = value.empty() ? "kpc/sky 0 0 0 1 1 0 4 0" : "kpc/sky 0 0 0 1 1 0 5 " + value;
+    EXPECT_NE(map.find(from), std::string::npos);
+    for (size_t at = map.find(from); at != std::string::npos; at = map.find(from, at + to.size())) {
+        map.replace(at, from.size(), to);
+    }
+    return map;
 }
 
 // each face's lightmap of the map written as name.map, compiled and lit with light_args
@@ -582,19 +588,23 @@ TEST_F(kingpinLightKeys, sunSurfaceTable)
     // a sun that reaches nothing (shining upward)
     const std::string up = kv("_sun_angle", "0 90");
 
-    // off: equal to the window as SKY without LIGHT, under the same keys
+    // off: equal to the window as SKY without LIGHT, under the same keys, in direct light (a sky face without LIGHT
+    // reflects the room's light back; a face with LIGHT and a value never does, black or not)
+    const std::vector<std::string> direct{"-bounce", "0"};
     for (const std::string &keys : {light, up, kv("_sun_surface", "50"), light + kv("_sun_surface", "0")}) {
         const std::string map = room(room_light, keys, {}, true);
-        EXPECT_EQ(faces("unlit", sky_value_map(map, "")), faces("off", map)) << keys;
+        EXPECT_EQ(faces("unlit", sky_value_map(map, ""), direct), faces("off", map, direct)) << keys;
     }
     const std::string level = kv("_sun_ambient", "20");
     EXPECT_EQ(faces("level", room(room_light, level, {}, true)),
         faces("level50", room(room_light, level + kv("_sun_surface", "50"), {}, true)));
 
     // one number beside a sun key: that value in place of the face's; _sky_surface the same
-    const auto at50 = lightmap("at50", room(room_light, light + kv("_sun_surface", "50"), {}, true));
+    const mbsp_t at50_bsp = lit("at50", room(room_light, light + kv("_sun_surface", "50"), {}, true)).data;
+    const auto at50 = face_luxels(at50_bsp);
     EXPECT_NE(at50, plain);
-    EXPECT_EQ(at50, lightmap("value50", sky_value_map(sky, "50")));
+    // the lit sky face's own lightmap, never drawn, keeps the floor of its face's value at the defaults: left out
+    EXPECT_EQ(face_luxels(at50_bsp, false), face_luxels(lit("value50", sky_value_map(sky, "50")).data, false));
     EXPECT_EQ(at50.data, lightmap("sky50", room(room_light, light + kv("_sky_surface", "50"), {}, true)).data);
 
     // three numbers, on beside a sun key: grey and zero at the face's value in white; above 1, each its channel's
