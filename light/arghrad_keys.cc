@@ -110,8 +110,8 @@ static constexpr std::array<std::array<const char *, 3>, 2> further_suns{
 static const std::set<std::string> sun_keys{"_sun_light", "_sun_angle", "_sun_mangle", "_sun_vector", "_sun",
     "_sun_target", "_sun2", "_sun2_target", "_sun2_light", "_sun2_angle", "_sun2_vector", "_sun3", "_sun4",
     "_sun3_target", "_sun4_target"};
-// the largest number _sun_surface takes
-static constexpr double max_sky_surface = 1'000'000;
+// the largest magnitude of a number _sun_surface or a sun's strength key takes
+static constexpr double max_key_number = 1'000'000;
 // the strength of a sun without its strength key, or with 0 there (observed from the original tools' output)
 static constexpr float default_sun_light = 200;
 // keys not supported yet, noted once
@@ -250,6 +250,16 @@ static void check_keys()
     }
 }
 
+// a sun's strength: one number of magnitude at most max_key_number
+static std::optional<float> sun_strength(const std::string &value)
+{
+    const auto v = numbers(value);
+    if (!v || v->size() != 1 || std::abs(v->at(0)) > max_key_number) {
+        return std::nullopt;
+    }
+    return static_cast<float>(v->at(0));
+}
+
 // the setting back to its default when the map set it; a value from the command line stays
 static void reset_map_value(settings::setting_base &setting)
 {
@@ -375,7 +385,7 @@ static void add_sun(const qvec3f &mangle, float strength)
 // output). Without the key: off beside a sun key or a level, else 0. One number: that value beside a sun key, else
 // (and for 0) off. Three numbers: on whatever is beside them, in their hue (the MAP value of sky_surface, brightest
 // channel to full, a grey or zero colour white), at 0 when none is above 1, else at the largest. Any other form (not
-// one or three numbers from 0 to max_sky_surface) is noted and the key ignored
+// one or three numbers from 0 to max_key_number) is noted and the key ignored; a one-number form says what it did
 static std::optional<float> sky_value(const entdict_t &world, bool level)
 {
     const bool sun =
@@ -385,7 +395,7 @@ static std::optional<float> sky_value(const entdict_t &world, bool level)
     if (key) {
         v = numbers(world.get(key));
         if (!v || (v->size() != 1 && v->size() != 3) ||
-            std::any_of(v->begin(), v->end(), [](double x) { return x < 0 || x > max_sky_surface; })) {
+            std::any_of(v->begin(), v->end(), [](double x) { return x < 0 || x > max_key_number; })) {
             logging::print(
                 "key \"{}\" \"{}\" on worldspawn is not supported yet in that form; ignored\n", key, world.get(key));
             v.reset();
@@ -398,7 +408,12 @@ static std::optional<float> sky_value(const entdict_t &world, bool level)
         return sun || level ? std::nullopt : std::optional<float>(0.f);
     }
     if (v->size() == 1) {
-        return sun && v->at(0) > 0 ? std::optional<float>(static_cast<float>(v->at(0))) : std::nullopt;
+        const bool on = sun && v->at(0) > 0;
+        logging::print("worldspawn \"{}\" \"{}\": {}\n", key, world.get(key),
+            on    ? fmt::format("the lit sky faces light at {} beside the sun keys", v->at(0))
+            : sun ? "the lit sky faces give no light of their own"
+                  : "the lit sky faces give no light of their own: no sun key");
+        return on ? std::optional<float>(static_cast<float>(v->at(0))) : std::nullopt;
     }
     const qvec3f colour(static_cast<float>(v->at(0)), static_cast<float>(v->at(1)), static_cast<float>(v->at(2)));
     const float most = qv::max(colour);
@@ -466,8 +481,8 @@ void light_worldspawn(const mbsp_t *bsp)
                 warn_worldspawn(key, value);
             }
         } else if (key == "_sun2_light") {
-            if (const auto v = numbers(value); v && v->size() == 1) {
-                light_options.sun2.set_value(v->at(0), settings::source::MAP);
+            if (const auto v = sun_strength(value)) {
+                light_options.sun2.set_value(*v, settings::source::MAP);
             } else {
                 warn_worldspawn(key, value);
             }
@@ -507,9 +522,8 @@ void light_worldspawn(const mbsp_t *bsp)
         }
         float strength = default_sun_light;
         if (world.has(strength_key)) {
-            const auto v = numbers(world.get(strength_key));
-            if (v && v->size() == 1) {
-                strength = v->at(0) == 0 ? default_sun_light : static_cast<float>(v->at(0));
+            if (const auto v = sun_strength(world.get(strength_key))) {
+                strength = *v == 0 ? default_sun_light : *v;
             } else {
                 warn_worldspawn(strength_key, world.get(strength_key));
             }
