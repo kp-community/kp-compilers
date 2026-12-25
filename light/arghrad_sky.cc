@@ -90,26 +90,10 @@ double piece_count(const aabb3d &bounds)
     }
     return count;
 }
-} // namespace
 
-namespace kingpin
+// cuts the lit sky faces into pieces; false, with none made, when they would be too many or a face is not finite
+bool cut_pieces(const mbsp_t *bsp)
 {
-bool lit_sky(const mtexinfo_t *texinfo)
-{
-    return texinfo && (texinfo->flags.native_q2 & Q2_SURF_SKY) && (texinfo->flags.native_q2 & Q2_SURF_LIGHT) &&
-           texinfo->value != 0;
-}
-
-void sun_ambient_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level)
-{
-    sky_level.reset();
-    pieces.clear();
-    pieces_generation++;
-    // an all-zero level is no level: the sky keeps its own light (observed from the original tools' output)
-    if (bsp->loadversion->game != &gamedef_kingpin || !level || *level == qvec3f{}) {
-        return;
-    }
-
     // the lit sky faces, bounded before any piece is made. The models' offsets are those light gives them later: a
     // brush entity's origin key
     std::vector<sky_face_t> faces;
@@ -123,7 +107,7 @@ void sun_ambient_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level)
         std::optional<qvec3f> offset;
         for (int64_t i = model.firstface; i < end; i++) {
             const mface_t &face = bsp->dfaces[i];
-            if (!lit_sky(Face_Texinfo(bsp, &face))) {
+            if (!kingpin::lit_sky(Face_Texinfo(bsp, &face))) {
                 continue;
             }
             polylib::winding3f_t winding = polylib::winding3f_t::from_face(bsp, &face);
@@ -149,8 +133,7 @@ void sun_ambient_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level)
         }
     }
     if (!(count <= max_sun_ambient_pieces)) {
-        logging::print("WARNING: _sun_ambient ignored: the lit sky faces are too large or not finite\n");
-        return;
+        return false;
     }
 
     for (sky_face_t &sky : faces) {
@@ -168,18 +151,57 @@ void sun_ambient_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level)
                 contents.is_liquid() ? nullptr : leaf});
         });
     }
+    return true;
+}
+} // namespace
 
-    // the lit sky faces give no light of their own: no surface light is made for a black colour. That also leaves a
-    // lit sky face's own lightmap without its surface-light floor, silences a light entity's _surface template on a
-    // lit sky texture, and takes the sky faces' own light out of the light grid
-    for (size_t i = 0; i < bsp->texinfo.size() && i < extended_texinfo_flags.size(); i++) {
-        if (lit_sky(&bsp->texinfo[i])) {
-            extended_texinfo_flags[i].surflight_color = qvec3b{0, 0, 0};
+namespace kingpin
+{
+bool lit_sky(const mtexinfo_t *texinfo)
+{
+    return texinfo && (texinfo->flags.native_q2 & Q2_SURF_SKY) && (texinfo->flags.native_q2 & Q2_SURF_LIGHT) &&
+           texinfo->value != 0;
+}
+
+void sky_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level, std::optional<float> sky_value)
+{
+    sky_level.reset();
+    pieces.clear();
+    pieces_generation++;
+    if (bsp->loadversion->game != &gamedef_kingpin) {
+        return;
+    }
+    // an all-zero level is no level (observed from the original tools' output)
+    if (level && *level != qvec3f{}) {
+        if (!cut_pieces(bsp)) {
+            // the sky keeps its own light
+            logging::print("WARNING: _sun_ambient ignored: the lit sky faces are too large or not finite\n");
+            return;
+        }
+        sky_level = level;
+    }
+
+    // without a value the lit sky faces give no light of their own: no surface light is made for a black colour. That
+    // also leaves a lit sky face's own lightmap without its surface-light floor, silences a light entity's _surface
+    // template on a lit sky texture, and takes the sky faces' own light out of the light grid
+    if (!sky_value) {
+        for (size_t i = 0; i < bsp->texinfo.size() && i < extended_texinfo_flags.size(); i++) {
+            if (lit_sky(&bsp->texinfo[i])) {
+                extended_texinfo_flags[i].surflight_color = qvec3b{0, 0, 0};
+            }
         }
     }
-    sky_level = level;
-    check_sun(bsp);
+    if (sky_level) {
+        check_sun(bsp);
+    }
 }
+
+bool sky_light_points(const mbsp_t *, const mface_t *, surfacelight_t &)
+{
+    return false;
+}
+
+void sky_light_style(const mbsp_t *, const mface_t *, surfacelight_t &) { }
 
 lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
 {

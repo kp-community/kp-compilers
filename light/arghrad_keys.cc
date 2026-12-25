@@ -390,7 +390,10 @@ void light_worldspawn(const mbsp_t *bsp)
     }
 
     light_defaults(bsp);
-    sun_ambient_pieces(bsp, level);
+    // with _sun_ambient (an all-zero level is no key) the lit sky faces give no light of their own; else each lights
+    // at its own value
+    const bool ambient = level && *level != qvec3f{};
+    sky_pieces(bsp, level, ambient ? std::nullopt : std::optional<float>(0.f));
 }
 
 static void warn_light(const light_t &light, const std::string &key, const std::string &value)

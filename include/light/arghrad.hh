@@ -27,7 +27,9 @@
 #include <vector>
 
 struct mbsp_t;
+struct mface_t;
 struct mtexinfo_t;
+struct surfacelight_t;
 class light_t;
 class lightmap_t;
 struct lightsurf_t;
@@ -52,12 +54,24 @@ void lightmap_defaults(const mbsp_t *bsp);
 // once per run, from the first sun (worldspawn keys or a light entity) or _sun_ambient: a warning when no sky face lets
 // it through
 void check_sun(const mbsp_t *bsp);
-// light_worldspawn, last: worldspawn _sun_ambient's level in luxel bytes per channel (at the default range and gamma,
-// which scale it with all other direct light), if the key is valid. With a level that is not all zero the lit sky
-// faces (SKY and LIGHT with a value) give no light of their own and are cut into pieces on a world-aligned 64-unit
-// grid for sun_ambient (observed from the original tools' output); the sun warning when there is none. Nothing for
-// other games.
-void sun_ambient_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level);
+// light_worldspawn, last: the lit sky faces (SKY and LIGHT with a nonzero value) of a Kingpin map cut into pieces on
+// world-aligned grids, counted from the faces' bounds before any is made. sky_value is the sky's own light: none,
+// off (the faces give no light of their own); 0, each face's own value; above 0, that value in place of each
+// face's. With it the faces emit from pieces of the sky light's own size (sky_light_points, sky_light_style).
+// With worldspawn _sun_ambient's level (not all zero) sun_ambient also lights what sees a 64-unit piece (observed
+// from the original tools' output; the sun warning). Too many pieces, or a face that is not finite: no pieces for
+// that purpose, with a warning (_sun_ambient ignored; the sky's light from each face's centre). Nothing for other
+// games.
+void sky_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level, std::optional<float> sky_value);
+// MakeSurfaceLight, for a new surface light: a lit sky face cut by sky_pieces emits from its pieces' centres, those
+// inside a brush left out but counted (light's points and points_before_culling); returns whether it did. False,
+// leaving light alone, for other faces and games
+bool sky_light_points(const mbsp_t *bsp, const mface_t *face, surfacelight_t &light);
+// MakeSurfaceLight, after each style it adds: for a face sky_light_points gave pieces, that style
+// (light.styles.back()) shines with the emitter's cosine, directional and not rescaled, at surflightskyscale and,
+// for a sky_value above 0, at that value in place of the face's (observed from the original tools' output);
+// nothing otherwise
+void sky_light_style(const mbsp_t *bsp, const mface_t *face, surfacelight_t &light);
 // DirectLightFace, after the face's lights: adds the level to the style-0 samples of lightsurf that have a line of
 // sight to a piece's centre, and to the light they bounce; returns the style-0 lightmap it added to, for the caller to
 // keep, or nullptr (always for other games)

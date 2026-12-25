@@ -22,6 +22,7 @@ See file, 'COPYING', for details.
 
 #include <cassert>
 
+#include <light/arghrad.hh>
 #include <light/entities.hh> // for FixLightOnFace
 #include <light/light.hh>
 #include <light/ltface.hh>
@@ -120,7 +121,10 @@ static void MakeSurfaceLight(const mbsp_t *bsp, const settings::worldspawn_keys 
         // Dice winding...
         l->points_before_culling = 0;
 
-        if (light_options.emissivequality.value() == emissivequality_t::LOW ||
+        // Kingpin's lit sky faces emit from their pieces, whatever the emissive quality
+        if (kingpin::sky_light_points(bsp, face, *l)) {
+            total_surflight_points += l->points.size();
+        } else if (light_options.emissivequality.value() == emissivequality_t::LOW ||
             light_options.emissivequality.value() == emissivequality_t::MEDIUM) {
             l->points = {l->pos};
             l->points_before_culling++;
@@ -206,6 +210,7 @@ static void MakeSurfaceLight(const mbsp_t *bsp, const settings::worldspawn_keys 
     if (extended_flags.surflight_atten.has_value()) {
         setting.atten = extended_flags.surflight_atten.value();
     }
+    kingpin::sky_light_style(bsp, face, *l); // Kingpin's lit sky faces: the emitter's cosine at the sky's scale
 }
 
 std::optional<std::tuple<int32_t, int32_t, qvec3f, light_t *>> IsSurfaceLitFace(const mbsp_t *bsp, const mface_t *face)
