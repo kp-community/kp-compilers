@@ -190,6 +190,9 @@ lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
     const mface_t *face = lightsurf.face;
     const qvec3f &offset = lightsurf.modelinfo->offset;
     const bool vis_cull = light_options.visapprox.value() == visapprox_t::VIS && !lightsurf.pvs.empty();
+    // a face that casts solid shadows sees nothing on or behind its own plane: its samples, lifted off it, could
+    // otherwise see past a convex edge
+    const bool solid = ShadowCastingSolidFacesSet().contains(face);
 
     // the samples that have not seen a piece yet, and those that have
     thread_local std::vector<int> waiting;
@@ -225,6 +228,7 @@ lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
         tried[k] = face_count;
         const piece_t &piece = pieces[k];
         if ((piece.planenum == face->planenum && piece.side == face->side && piece.offset == offset) ||
+            (solid && qv::dot(lightsurf.plane.normal, piece.point) - lightsurf.plane.dist <= 0) ||
             (vis_cull && piece.leaf && !Pvs_LeafVisible(bsp, lightsurf.pvs, piece.leaf))) {
             return;
         }
