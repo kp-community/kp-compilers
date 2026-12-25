@@ -61,9 +61,10 @@
 // | sun2_mangle, _sun2_angle, _sun2_vector           | the second sun along that direction, without a target key    |
 // |   (worldspawn)                                   |                                                              |
 // | sun2, _sun2_light (worldspawn)                   | the second sun's strength, as _sun_light                     |
-// | sun_color, _sun_color, sun2_color, _sun2_color   | the suns' colours, scaled to unit length (any grey, white    |
-// |   (worldspawn)                                   |   included, 0.577 of no colour); a zero colour, or one with  |
-// |                                                  |   a channel below 0, ignored with a warning                  |
+// | _sun_color, _sun2_color (worldspawn)             | the suns' colours, scaled to unit length (any grey, white    |
+// |                                                  |   included, 0.577 of no colour); upstream's spellings beside |
+// |                                                  |   them noted, ignored; a zero colour, or one with a channel  |
+// |                                                  |   below 0, ignored with a warning                            |
 // | _sun3, _sun3_target; _sun4, _sun4_target         | a third and a fourth sun, white, aimed as _sun; one sun when |
 // |   (worldspawn)                                   |   a key and its _target form are both present                |
 // | _sun3_light, _sun4_light (worldspawn)            | their strengths, as _sun_light                               |
@@ -315,26 +316,36 @@ static qvec3f aim(const entdict_t &world, const std::string &target, const std::
     return *mangle;
 }
 
-// a sun's colour from the map scaled to unit length, so any grey, white included, is 0.577 of no colour (observed from
-// the original tools' output); a colour from the command line is taken as given. A colour that is zero, not finite or
-// has a channel below 0 is ignored with a warning
-static void unit_length(const entdict_t &world, settings::setting_color &colour)
+// a sun's colour given by worldspawn key (_sun_color, _sun2_color), read from that key and scaled to unit length, so
+// any grey, white included, is 0.577 of no colour (observed from the original tools' output). Upstream's spellings of
+// the same colour keep upstream's linear meaning without the key, and give way to it, with a note, beside it; a colour
+// from the command line is taken as given. The key's colour that is not three numbers, zero or has a channel below 0
+// is ignored with a warning
+static void unit_length(const entdict_t &world, const char *key, settings::setting_color &colour)
 {
-    if (colour.get_source() != settings::source::MAP) {
+    if (!world.has(key) || colour.get_source() == settings::source::COMMANDLINE) {
         return;
     }
-    const qvec3f c = colour.value();
+    std::string beside;
+    for (const auto &[other, value] : world) {
+        if (other != key && light_options.find_setting(other) == &colour) {
+            beside += " \"" + other + "\"";
+        }
+    }
+    if (!beside.empty()) {
+        logging::print("worldspawn{} ignored beside \"{}\"\n", beside, key);
+    }
+    const auto v = numbers(world.get(key));
+    const qvec3f c = v && v->size() == 3 ? qvec3f(static_cast<float>(v->at(0)), static_cast<float>(v->at(1)),
+                                               static_cast<float>(v->at(2)))
+                                         : qvec3f{};
     const float length = qv::length(c);
     if (std::isfinite(length) && length > 0 && std::all_of(c.begin(), c.end(), [](float x) { return x >= 0; })) {
         colour.set_value(c / length, settings::source::MAP);
         return;
     }
-    for (const auto &[key, value] : world) {
-        if (light_options.find_setting(key) == &colour) {
-            warn_worldspawn(key, value);
-        }
-    }
-    colour.reset();
+    warn_worldspawn(key, world.get(key));
+    reset_map_value(colour);
 }
 
 // a sun shines only with a target key (the first of targets present), which aims it, or a direction key; without its
@@ -503,8 +514,8 @@ void light_worldspawn(const mbsp_t *bsp)
         }
     }
 
-    unit_length(world, light_options.sunlight_color);
-    unit_length(world, light_options.sun2_color);
+    unit_length(world, "_sun_color", light_options.sunlight_color);
+    unit_length(world, "_sun2_color", light_options.sun2_color);
     cast_sun(world, {"_sun", "_sun_target"}, light_options.sunvec, {"_sun_vector"}, light_options.sunlight);
     cast_sun(
         world, {"_sun2", "_sun2_target"}, light_options.sun2vec, {"_sun2_angle", "_sun2_vector"}, light_options.sun2);
