@@ -81,9 +81,10 @@ a map without smoothing.
 
 `_sun_ambient N` (or red green blue, 0 to 255; all 0 is no key) lights every surface that sees a lit sky face (SKY and
 LIGHT with a value) with a flat N, in place of the sky faces' own light, before bounce, as the original light does. How
-much sky is seen, from where and how far does not matter. A world brush blocks it; a brush entity does not. With
-`_sun_ambient` set, the light grid (`-lightgrid`) has neither the level nor the sky faces' own light. Upstream's
-`_sunlight2` is the soft sky dome, and takes dirt as upstream's does. `_sky_ambient` is ignored, as in the original.
+much sky is seen, from where and how far does not matter. A world brush blocks it; a brush entity does not, unless it
+casts shadows (`_shadow`). With `_sun_ambient` set, the light grid (`-lightgrid`) has neither the level nor the sky
+faces' own light. Upstream's `_sunlight2` is the soft sky dome, and takes dirt as upstream's does. `_sky_ambient` is
+ignored, as in the original.
 
 Sunlight through a sky opening lights the opening's outline. The original lit about 96 units beyond it on every side;
 enlarge the opening or raise `_sun_light` for that look, and use `_sunlight_penumbra` for a soft edge. `-classic`
