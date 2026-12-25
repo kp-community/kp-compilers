@@ -84,7 +84,8 @@ LIGHT with a value) with a flat N, in place of the sky faces' own light, before 
 much sky is seen, from where and how far does not matter. A world brush blocks it; a brush entity does not, unless it
 casts shadows (`_shadow`). With `_sun_ambient` set, the light grid (`-lightgrid`) has neither the level nor the sky
 faces' own light. Upstream's `_sunlight2` is the soft sky dome, and takes dirt as upstream's does. `_sky_ambient` is
-ignored, as in the original.
+ignored, as in the original. Run `kpc-vis` first: a map with `_sun_ambient` lights several times slower without
+visibility (4.7 times on the largest corpus map with `-visapprox none`).
 
 Sunlight through a sky opening lights the opening's outline. The original lit about 96 units beyond it on every side;
 enlarge the opening or raise `_sun_light` for that look, and use `_sunlight_penumbra` for a soft edge. `-classic`
