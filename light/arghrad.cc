@@ -212,15 +212,15 @@ void write_flat_lightmaps(const fs::path &bsp_path, const fs::path &log_path)
     std::error_code error;
     const uintmax_t size = fs::file_size(bsp_path, error);
     if (error || size + (bsp.dlightdata.size() - lighting) + 3 > uintmax_t(INT32_MAX)) {
-        logging::print("WARNING: {} faces with texture axes that span no volume with their normal keep no lightmap: "
-                       "the file would pass {} bytes\n",
+        logging::print(
+            "WARNING: {} faces with texture axes light cannot use keep no lightmap: the file would pass {} bytes\n",
             count, INT32_MAX);
     } else {
         // the lightmaps and their offsets fit the format the file was loaded from
         Q_assert(ConvertBSPFormat(&bspdata, bspdata.loadversion));
         WriteBSPFile(bsp_path, &bspdata);
-        logging::print("{} faces with texture axes that span no volume with their normal have a flat lightmap in the "
-                       "tone of the lit faces beside them\n",
+        logging::print(
+            "{} faces with texture axes light cannot use have a flat lightmap in the tone of the lit faces beside them\n",
             count);
     }
     logging::close();

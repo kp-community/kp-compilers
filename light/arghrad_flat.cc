@@ -17,8 +17,8 @@
     See file, 'COPYING', for details.
 */
 
-// Kingpin's flat lightmaps: a face light leaves without a lightmap because its texture axes span no volume with its
-// normal gets a lightmap of one tone at the size the engine reads, in the tone of the lit faces beside it.
+// Kingpin's flat lightmaps: a face light leaves without a lightmap because it cannot use its texture axes (qbsp's
+// projection test) gets a lightmap of one tone at the size the engine reads, in the tone of the lit faces beside it.
 
 #include <light/arghrad.hh>
 
@@ -28,6 +28,7 @@
 #include <common/bsputils.hh>
 #include <common/gamedef_kingpin.hh>
 #include <common/log.hh>
+#include <common/mapfile.hh>
 #include <common/qvec.hh>
 
 #include <algorithm>
@@ -76,7 +77,8 @@ std::optional<std::vector<uint32_t>> face_vertices(const mbsp_t &bsp, const mfac
 
 // face's 16-unit lightmap size, light's own (faceextents_t at LMSCALE_DEFAULT), if face_vertices, its plane, texinfo
 // and texture coordinates are in range and the lightmap fits a page. The size comes from the corners' texture
-// coordinates alone: the texture space matrices faceextents_t also keeps are not numbers when the axes span no volume.
+// coordinates alone: the texture space matrices faceextents_t also keeps are not numbers, or far out of range, for
+// texture axes light cannot use.
 std::optional<faceextents_t> lightmap_extents(const mbsp_t &bsp, const mface_t &face)
 {
     if (!Face_Texinfo(&bsp, &face) || face.planenum < 0 || uint64_t(face.planenum) >= bsp.dplanes.size() ||
@@ -145,7 +147,7 @@ size_t flat_lightmaps(mbsp_t &bsp)
     if (bsp.loadversion->game != &gamedef_kingpin) {
         return 0;
     }
-    // the faces light left unlit for their texture axes (its own test), with their size
+    // the faces light left unlit for texture axes it cannot use (qbsp's projection test, light's own), with their size
     std::vector<std::pair<size_t, faceextents_t>> flat;
     for (size_t i = 0; i < bsp.dfaces.size(); i++) {
         const mface_t &face = bsp.dfaces[i];
@@ -155,7 +157,7 @@ size_t flat_lightmaps(mbsp_t &bsp)
             continue;
         }
         const std::optional<faceextents_t> extents = lightmap_extents(bsp, face);
-        if (extents && std::isnan(TexSpaceToWorld(&bsp, &face).at(0, 0))) {
+        if (extents && !mapfile::brush_side_t::is_valid_texture_projection(Face_Normal(&bsp, &face), texinfo->vecs)) {
             flat.emplace_back(i, *extents);
         }
     }
@@ -215,8 +217,8 @@ size_t flat_lightmaps(mbsp_t &bsp)
     for (const auto &[i, luxels, tone] : toned) {
         if (bsp.dlightdata.size() + 3 * size_t(luxels) > size_t(INT32_MAX)) {
             logging::print(
-                "WARNING: {} faces with texture axes that span no volume with their normal keep no lightmap: "
-                "the lighting would pass {} bytes\n",
+                "WARNING: {} faces with texture axes light cannot use keep no lightmap: the lighting would pass {} "
+                "bytes\n",
                 toned.size() - count, INT32_MAX);
             break;
         }
