@@ -319,9 +319,12 @@ void light_worldspawn(const mbsp_t *bsp)
         }
     }
 
-    // _sun2 is a target, never a brightness: upstream's reading of it as sun2 is undone
+    // _sun2 is a target, never a brightness: sun2 comes only from sun2 or _sun2_light
     if (world.has("_sun2")) {
         reset_map_value(light_options.sun2);
+        if (world.has("sun2")) {
+            light_options.set_setting("sun2", world.get("sun2"), settings::source::MAP);
+        }
     }
     std::optional<qvec3f> level;
     for (const auto &[key, value] : world) {
@@ -360,31 +363,30 @@ void light_worldspawn(const mbsp_t *bsp)
         }
     }
 
-    const std::initializer_list<std::string_view> sun2_keys{"_sun2_angle", "_sun2_vector"};
     cast_sun(world, {"_sun", "_sun_target"}, light_options.sunvec, {"_sun_vector"}, light_options.sunlight);
-    const bool second =
-        cast_sun(world, {"_sun2", "_sun2_target"}, light_options.sun2vec, sun2_keys, light_options.sun2);
+    const bool second = cast_sun(
+        world, {"_sun2", "_sun2_target"}, light_options.sun2vec, {"_sun2_angle", "_sun2_vector"}, light_options.sun2);
 
     // the further suns are white and straight down: they add to the second sun when it is too, or absent
-    std::vector<std::string> further;
+    std::string further;
+    float added = 0;
     for (const auto &[key, value] : world) {
         if (further_suns.contains(key)) {
-            further.push_back(key);
+            further += " \"" + key + "\"";
+            added += default_sun_light;
         }
     }
-    if ((!second || world.has("_sun2") || world.has("_sun2_target")) && !light_options.sun2_color.is_changed()) {
-        for (const std::string &key : further) {
-            aim_down(world, key, light_options.sun2vec, sun2_keys);
-            light_options.sun2.set_value(light_options.sun2.value() + default_sun_light, settings::source::MAP);
+    if (added > 0) {
+        if ((!second || world.has("_sun2") || world.has("_sun2_target")) && !light_options.sun2_color.is_changed()) {
+            light_options.sun2vec.set_value({0, -90, 0}, settings::source::MAP);
+            light_options.sun2.set_value(light_options.sun2.value() + added, settings::source::MAP);
+            logging::print(
+                "worldspawn{} each add a sun straight down at {} to the second sun\n", further, default_sun_light);
+        } else {
+            logging::print("WARNING: worldspawn{} ignored: a further sun adds only to a second sun that is straight "
+                           "down or absent, and not coloured\n",
+                further);
         }
-    } else if (!further.empty()) {
-        std::string keys;
-        for (const std::string &key : further) {
-            keys += " \"" + key + "\"";
-        }
-        logging::print("WARNING: worldspawn{} ignored: a further sun adds only to a second sun that is straight down "
-                       "or absent, and not coloured\n",
-            keys);
     }
 
     light_defaults(bsp);

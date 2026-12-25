@@ -431,6 +431,10 @@ TEST_F(kingpinLightKeys, sun2Target)
     EXPECT_EQ(second.data, sun_room("first_light", kv("_sun_light", "150") + kv("_sun2", "sunpt")).data);
     EXPECT_EQ(sun_room("down50", kv("_sun_light", "50") + kv("_sun_angle", "0 -90")).data,
         sun_room("light50", kv("_sun2", "sunpt") + kv("_sun2_light", "50")).data);
+    // upstream's sun2 is a strength beside either target key
+    const auto light100 = sun_room("light100", kv("_sun2", "sunpt") + kv("_sun2_light", "100"));
+    EXPECT_EQ(light100.data, sun_room("sun2_100", kv("_sun2", "sunpt") + kv("sun2", "100")).data);
+    EXPECT_EQ(light100.data, sun_room("target_sun2_100", kv("_sun2_target", "sunpt") + kv("sun2", "100")).data);
     // without a target, along its direction key
     EXPECT_EQ(sun_room("aimed", kv("_sun_angle", "0 -60")).data, sun_room("aimed2", kv("_sun2_angle", "0 -60")).data);
     EXPECT_EQ(sun_room("aimed150", kv("_sun_angle", "0 -60") + kv("_sun_light", "150")).data,
@@ -455,6 +459,15 @@ TEST_F(kingpinLightKeys, furtherSuns)
     const std::string first = kv("_sun_target", "sunpt") + kv("_sun_light", "150") + kv("_sun2_target", "sunpt");
     EXPECT_EQ(sun_room("first_light400", first + kv("_sun2_light", "400")).data,
         sun_room("three", first + kv("_sun3_target", "sunpt")).data);
+    // one line for the further suns; the second sun's ignored direction key is named once, on its own target's note
+    const std::string second_aimed = kv("_sun2", "sunpt") + kv("_sun2_angle", "45 20");
+    EXPECT_EQ(sun_room("light600", second_aimed + kv("_sun2_light", "600")).data,
+        sun_room("four", second_aimed + kv("_sun3", "sunpt") + kv("_sun4", "sunpt")).data);
+    EXPECT_EQ(
+        1, KingpinLogCount("worldspawn \"_sun3\" \"_sun4\" each add a sun straight down at 200 to the second sun"));
+    EXPECT_EQ(7, KingpinLogCount("each add a sun straight down at 200 to the second sun"));
+    EXPECT_EQ(2, KingpinLogCount("ignored beside it: \"_sun2_angle\""));
+    EXPECT_EQ(0, KingpinLogCount("worldspawn \"_sun3\" casts"));
 
     const std::string aimed = kv("_sun2_angle", "0 -60");
     EXPECT_EQ(sun_room("aimed", aimed).data, sun_room("aimed3", aimed + kv("_sun3", "sunpt")).data);
