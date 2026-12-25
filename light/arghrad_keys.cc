@@ -39,6 +39,10 @@
 // | _ambient, _minlight beside light, _minlight      | ignored with a warning                                       |
 // |   beside _ambient (worldspawn)                   |                                                              |
 // | _sun_surface, _sky_surface (worldspawn)          | upstream's red green blue form; other forms noted, ignored   |
+// | _sun_ambient (worldspawn)                        | a flat level, the key's value in luxel bytes, on what sees a |
+// |                                                  |   lit sky face, in place of the sky faces' own light; number |
+// |                                                  |   or red green blue                                          |
+// | _sky_ambient (worldspawn)                        | noted, ignored                                               |
 // | _sun2 (worldspawn)                               | ArghRad's second sun's target: noted; never a brightness     |
 // | sun2, _sun2_light, sun2_color, sun2_mangle,      | upstream's second sun, only with a direction key             |
 // |   _sun2_angle, _sun2_vector (worldspawn)         |                                                              |
@@ -75,7 +79,7 @@ static const std::set<std::string> worldspawn_keys{"_ambient", "_sun", "_sun_tar
 // keys not supported yet, noted once
 static const std::set<std::string> light_noted{"_focus", "_distance", "angle"};
 static const std::set<std::string> worldspawn_noted{
-    "_sun", "_sun_target", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2"};
+    "_sun", "_sun_target", "_sun_diffuse", "_sun_difwait", "_sun_diffade", "_sun2", "_sky_ambient"};
 static const std::set<std::string> bmodel_noted{"_minlighta", "_ambient", "_lightmin"};
 // whether an _angwait or _angfade above 1 has been noted in this run
 static bool angle_noted = false;
@@ -265,11 +269,11 @@ void light_worldspawn(const mbsp_t *bsp)
             light_options.set_setting("sun2", world.get("sun2"), settings::source::MAP);
         }
     }
+    std::optional<qvec3f> level;
     for (const auto &[key, value] : world) {
-        if (key == "_sun_ambient" || key == "_sky_ambient") {
+        if (key == "_sun_ambient") {
             if (const auto sky = brightness(value)) {
-                light_options.sunlight2.set_value(sky->first, settings::source::MAP);
-                light_options.sunlight2_color.set_value(sky->second, settings::source::MAP);
+                level = sky->second * (sky->first / 255.f);
             } else {
                 warn_worldspawn(key, value);
             }
@@ -311,6 +315,7 @@ void light_worldspawn(const mbsp_t *bsp)
     }
 
     light_defaults(bsp);
+    sun_ambient_pieces(bsp, level);
 }
 
 static void warn_light(const light_t &light, const std::string &key, const std::string &value)

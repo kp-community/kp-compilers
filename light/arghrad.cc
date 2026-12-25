@@ -175,9 +175,7 @@ std::string option_argument(const option_t &option, const std::string &text)
 bool lit_sky_face(const mbsp_t *bsp)
 {
     for (const mface_t &face : bsp->dfaces) {
-        const mtexinfo_t *texinfo = Face_Texinfo(bsp, &face);
-        if (texinfo && (texinfo->flags.native_q2 & Q2_SURF_SKY) && (texinfo->flags.native_q2 & Q2_SURF_LIGHT) &&
-            texinfo->value != 0) {
+        if (kingpin::lit_sky(Face_Texinfo(bsp, &face))) {
             return true;
         }
     }
@@ -254,10 +252,8 @@ void light_defaults(const mbsp_t *bsp)
     light_options.dirtscale.set_value(default_dirtscale, game);
     light_options.dirtdepth.set_value(default_dirtdepth, game);
     light_options.dirtangle.set_value(default_dirtangle, game);
-    // ambient light and the sky dome add the same everywhere, corners included (observed from the original tools'
-    // output)
+    // ambient light adds the same everywhere, corners included (observed from the original tools' output)
     light_options.minlight_dirt.set_value(false, game);
-    light_options.sunlight2_dirt.set_value(-1.f, game);
     light_options.surflightscale.set_value(default_surflightscale, game);
     light_options.surflightskyscale.set_value(default_surflightskyscale, game);
     light_options.maxlight.set_value(default_max_luxel * maxlight_per_luxel, game);

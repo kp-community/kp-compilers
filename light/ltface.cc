@@ -19,6 +19,7 @@
 
 #include <light/ltface.hh>
 
+#include <light/arghrad.hh>
 #include <light/light.hh>
 #include <light/trace_embree.hh>
 #include <light/phong.hh>
@@ -2603,6 +2604,9 @@ void DirectLightFace(const mbsp_t *bsp, lightsurf_t &lightsurf, const settings::
             // FIXME: negative surface lights
             LightFace_SurfaceLight(bsp, &lightsurf, lightmaps, std::nullopt, cfg.surflightscale.value(),
                 cfg.surflightskyscale.value(), 16.0f);
+            // Kingpin's worldspawn _sun_ambient: a flat light where a lit sky face is seen
+            if (lightmap_t *lightmap = kingpin::sun_ambient(bsp, lightsurf))
+                Lightmap_Save(bsp, lightmaps, &lightsurf, lightmap, 0);
         }
 
         LightFace_LocalMin(bsp, face, &lightsurf, lightmaps);

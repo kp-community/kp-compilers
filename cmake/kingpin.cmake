@@ -63,8 +63,8 @@ target_compile_definitions(common PRIVATE STBI_MAX_DIMENSIONS=8192)
 target_sources(libqbsp PRIVATE qbsp/kpc_qbsp.cc include/qbsp/kpc_qbsp.hh)
 set_source_files_properties(qbsp/kpc_qbsp.cc TARGET_DIRECTORY libqbsp PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 
-target_sources(liblight PRIVATE light/arghrad.cc light/arghrad_keys.cc light/arghrad_bspx.cc include/light/arghrad.hh)
-set_source_files_properties(light/arghrad.cc light/arghrad_keys.cc light/arghrad_bspx.cc TARGET_DIRECTORY liblight PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
+target_sources(liblight PRIVATE light/arghrad.cc light/arghrad_keys.cc light/arghrad_bspx.cc light/arghrad_sky.cc include/light/arghrad.hh)
+set_source_files_properties(light/arghrad.cc light/arghrad_keys.cc light/arghrad_bspx.cc light/arghrad_sky.cc TARGET_DIRECTORY liblight PROPERTIES COMPILE_OPTIONS "${KPC_WARNINGS}")
 
 if (TARGET tests)
 	set(KPC_TEST_SOURCES tests/kingpin/kingpin_test.cc tests/kingpin/test_kingpin_engine.cc tests/kingpin/test_kingpin_openlevel.cc

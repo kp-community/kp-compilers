@@ -19,13 +19,18 @@
 
 #pragma once
 
+#include <common/qvec.hh>
+
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 struct mbsp_t;
+struct mtexinfo_t;
 class light_t;
+class lightmap_t;
+struct lightsurf_t;
 
 // kpc-light: Kingpin's default arguments, then the mapper's; ArghRad's and Kingpin's own options (-classic, -noextra,
 // -nocurve, -gamedir, ...) become upstream's or are noted once and dropped; then light_main
@@ -44,8 +49,21 @@ void light_defaults(const mbsp_t *bsp);
 // left to the map's with one warning per key and its count, an option's is refused; a map whose faces carry a size
 // and that has no map-wide size gets 16, with a notice. No fine lightmaps when no size is set.
 void lightmap_defaults(const mbsp_t *bsp);
-// once per run, from the first sun (worldspawn keys or a light entity): a warning when no sky face lets it through
+// once per run, from the first sun (worldspawn keys or a light entity) or _sun_ambient: a warning when no sky face lets
+// it through
 void check_sun(const mbsp_t *bsp);
+// light_worldspawn, last: worldspawn _sun_ambient's level in luxel bytes per channel (at the default range and gamma,
+// which scale it with all other direct light), if the key is valid. With a level that is not all zero the lit sky
+// faces (SKY and LIGHT with a value) give no light of their own and are cut into pieces on a world-aligned 64-unit
+// grid for sun_ambient (observed from the original tools' output); the sun warning when there is none. Nothing for
+// other games.
+void sun_ambient_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level);
+// DirectLightFace, after the face's lights: adds the level to the style-0 samples of lightsurf that have a line of
+// sight to a piece's centre, and to the light they bounce; returns the style-0 lightmap it added to, for the caller to
+// keep, or nullptr (always for other games)
+lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf);
+// whether texinfo is a lit sky face's: SKY and LIGHT with a nonzero value
+bool lit_sky(const mtexinfo_t *texinfo);
 // LoadEntities, after a light's own keys: ArghRad's meanings of its keys. Nothing for other games.
 void light_entity(const mbsp_t *bsp, light_t &light);
 // whether LoadEntities' escape pass rewrites the entity values: not for Kingpin, whose light writes them back as read
