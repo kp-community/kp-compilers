@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 class kingpinLightmaps : public kingpin_test
@@ -447,15 +448,32 @@ static qvec3b pooled_tone(const mbsp_t &bsp, const std::vector<const mface_t *> 
     return tone;
 }
 
-// the one value of face's flat lightmap: style 0 alone, 3 bytes for each luxel of its 16-unit size, all alike
+// the bytes from face's lightofs to the next lightmap's, or to the end of the lighting
+static std::vector<uint8_t> lightmap_block(const mbsp_t &bsp, const mface_t &face)
+{
+    size_t end = bsp.dlightdata.size();
+    for (const mface_t &other : bsp.dfaces) {
+        if (other.lightofs > face.lightofs) {
+            end = std::min(end, size_t(other.lightofs));
+        }
+    }
+    return {bsp.dlightdata.begin() + face.lightofs, bsp.dlightdata.begin() + end};
+}
+
+// the one value of face's flat lightmap: style 0 alone, 3 bytes for each luxel of its 16-unit size with two more luxels
+// on each axis, all alike
 static qvec3b flat_tone(const mbsp_t &bsp, size_t face)
 {
     const mface_t &f = bsp.dfaces.at(face);
     EXPECT_GE(f.lightofs, 0);
     EXPECT_EQ(style_count(f), 1u);
     EXPECT_EQ(f.styles[0], 0);
-    const std::vector<uint8_t> lightmap = KingpinFaceLightmaps(bsp).at(face);
-    EXPECT_EQ(lightmap.size(), 3u * faceextents_t(f, bsp, LMSCALE_DEFAULT).numsamples());
+    if (f.lightofs < 0) {
+        return {};
+    }
+    const faceextents_t extents(f, bsp, LMSCALE_DEFAULT);
+    const std::vector<uint8_t> lightmap = lightmap_block(bsp, f);
+    EXPECT_EQ(lightmap.size(), 3u * (extents.width() + 2) * (extents.height() + 2));
     if (lightmap.size() < 3) {
         return {};
     }
@@ -474,10 +492,10 @@ static size_t face_at(const mbsp_t &bsp, const qvec3d &point, const qvec3d &norm
     return face ? size_t(face - bsp.dfaces.data()) : bsp.dfaces.size();
 }
 
-// A face whose texture axes span no volume with its normal gets a flat style-0 lightmap at its 16-unit size: the tone
-// of the lit faces sharing an edge with it (block A's top), else of every lit face (block B, all of whose faces have
-// such axes); with and without fine lightmaps (their records stay at -1), and in QBSP. A face whose texture coordinates
-// are past the renderer's bounds keeps none.
+// A face whose texture axes span no volume with its normal gets a flat style-0 lightmap, two luxels larger on each axis
+// than its 16-unit size (the last one ends with the lighting): the tone of the lit faces sharing an edge with it (block
+// A's top), else of every lit face (block B, all of whose faces have such axes); with and without fine lightmaps (their
+// records stay at -1), and in QBSP. A face whose texture coordinates are past the renderer's bounds keeps none.
 TEST_F(kingpinLightmaps, degenerateAxesFlat)
 {
     const std::string text = KingpinRoomMap(KingpinBox({192, 192, 0}, {320, 320, 64}, "kpc/floor 3 5 0 1 1 0 0 0") +
@@ -564,6 +582,21 @@ TEST_F(kingpinLightmaps, degenerateAxesFlat)
             }
         }
         EXPECT_EQ(flat, 7u);
+        // the last flat lightmap, of a face whose corners all lie on one texture coordinate that is a multiple of 16,
+        // ends with the lighting, two luxels larger on each axis than light's size
+        const auto last = std::ranges::max_element(lit.dfaces, {}, &mface_t::lightofs);
+        ASSERT_TRUE(edited_texinfo(*last));
+        std::array<std::set<double>, 2> coordinates;
+        for (int32_t k = 0; k < last->numedges; k++) {
+            const qvec2f st = Face_WorldToTexCoord(&lit, &*last, Face_PointAtIndex(&lit, &*last, k));
+            coordinates[0].insert(st[0]);
+            coordinates[1].insert(st[1]);
+        }
+        EXPECT_TRUE(std::ranges::any_of(coordinates,
+            [](const std::set<double> &axis) { return axis.size() == 1 && std::fmod(*axis.begin(), 16.0) == 0.0; }));
+        const faceextents_t last_extents(*last, lit, LMSCALE_DEFAULT);
+        EXPECT_EQ(size_t(last->lightofs) + 3 * size_t(last_extents.width() + 2) * size_t(last_extents.height() + 2),
+            lit.dlightdata.size());
         EXPECT_GE(lit.dfaces.at(face_at(lit, {256, 100, 0}, {0, 0, 1})).lightofs, 0);
         warnings += 7;
         EXPECT_EQ(KingpinLogCount("Bad texture axes on face"), warnings);
