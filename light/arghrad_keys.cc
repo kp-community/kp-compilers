@@ -396,11 +396,27 @@ static void add_sun(const qvec3f &mangle, float strength)
 // output). Without the key: off beside a sun key or a level, else 0. One number: that value beside a sun key, else
 // (and for 0) off. Three numbers: on whatever is beside them, in their hue (the MAP value of sky_surface, brightest
 // channel to full, a grey or zero colour white), at 0 when none is above 1, else at the largest. Any other form (not
-// one or three numbers from 0 to max_key_number) is noted and the key ignored; a one-number form says what it did
-static std::optional<float> sky_value(const entdict_t &world, bool level)
+// one or three numbers from 0 to max_key_number) is noted and the key ignored. When the map has a lit sky face, a
+// line says each time the sky's light is turned off or given another value, and by which key
+static std::optional<float> sky_value(const mbsp_t *bsp, const entdict_t &world, bool level)
 {
-    const bool sun =
-        std::any_of(sun_keys.begin(), sun_keys.end(), [&](const std::string &key) { return world.has(key); });
+    // the first sun key in the map's order, else _sun_ambient with a level
+    std::string sun;
+    for (const auto &[k, value] : world) {
+        if (sun_keys.contains(k)) {
+            sun = k;
+            break;
+        }
+    }
+    const std::string turned_off_by = !sun.empty() ? sun : level ? "_sun_ambient" : "";
+    const bool noted = lit_sky_face(bsp);
+    const auto note_off = [&](const std::string &what) {
+        if (noted) {
+            logging::print("worldspawn {}: the lit sky faces give no light of their own; _sun_surface red green blue "
+                           "lights them\n",
+                what);
+        }
+    };
     const char *key = world.has("_sun_surface") ? "_sun_surface" : world.has("_sky_surface") ? "_sky_surface" : nullptr;
     std::optional<std::vector<double>> v;
     if (key) {
@@ -416,19 +432,30 @@ static std::optional<float> sky_value(const entdict_t &world, bool level)
         reset_map_value(light_options.sky_surface);
     }
     if (!v) {
-        return sun || level ? std::nullopt : std::optional<float>(0.f);
+        if (turned_off_by.empty()) {
+            return 0.f;
+        }
+        note_off(fmt::format("\"{}\"", turned_off_by));
+        return std::nullopt;
     }
+    const std::string given = fmt::format("\"{}\" \"{}\"", key, world.get(key));
     if (v->size() == 1) {
-        const bool on = sun && v->at(0) > 0;
-        logging::print("worldspawn \"{}\" \"{}\": {}\n", key, world.get(key),
-            on    ? fmt::format("the lit sky faces light at {} beside the sun keys", v->at(0))
-            : sun ? "the lit sky faces give no light of their own"
-                  : "the lit sky faces give no light of their own: no sun key");
-        return on ? std::optional<float>(static_cast<float>(v->at(0))) : std::nullopt;
+        if (sun.empty() || v->at(0) == 0) {
+            note_off(sun.empty() ? given + " without a sun key" : given);
+            return std::nullopt;
+        }
+        if (noted) {
+            logging::print("worldspawn {}: the lit sky faces light at {} in place of their own value, beside \"{}\"\n",
+                given, v->at(0), sun);
+        }
+        return static_cast<float>(v->at(0));
     }
     const qvec3f colour(static_cast<float>(v->at(0)), static_cast<float>(v->at(1)), static_cast<float>(v->at(2)));
     const float most = qv::max(colour);
     light_options.sky_surface.set_value(most > 0 ? colour / most : qvec3f(1, 1, 1), settings::source::MAP);
+    if (most > 1 && noted) {
+        logging::print("worldspawn {}: the lit sky faces light at {} in place of their own value\n", given, most);
+    }
     return most > 1 ? most : 0.f;
 }
 
@@ -521,7 +548,7 @@ void light_worldspawn(const mbsp_t *bsp)
         world, {"_sun2", "_sun2_target"}, light_options.sun2vec, {"_sun2_angle", "_sun2_vector"}, light_options.sun2);
 
     // before light_defaults, which reads the sky colour this settles; an all-zero _sun_ambient is no level
-    const std::optional<float> sky = sky_value(world, level && *level != qvec3f{});
+    const std::optional<float> sky = sky_value(bsp, world, level && *level != qvec3f{});
     light_defaults(bsp);
 
     // the third and fourth suns join upstream's list of suns, which it lights as it lights its own, after

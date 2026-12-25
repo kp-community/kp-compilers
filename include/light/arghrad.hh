@@ -79,6 +79,8 @@ void sky_light_style(const mbsp_t *bsp, const mface_t *face, surfacelight_t &lig
 lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf);
 // whether texinfo is a lit sky face's: SKY and LIGHT with a nonzero value
 bool lit_sky(const mtexinfo_t *texinfo);
+// whether bsp has a lit sky face, one that lets the sun through
+bool lit_sky_face(const mbsp_t *bsp);
 // LoadEntities, after a light's own keys: ArghRad's meanings of its keys. Nothing for other games.
 void light_entity(const mbsp_t *bsp, light_t &light);
 // whether LoadEntities' escape pass rewrites the entity values: not for Kingpin, whose light writes them back as read

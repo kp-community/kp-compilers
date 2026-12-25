@@ -188,17 +188,6 @@ qvec3b hue(const qvec3f &colour)
     }
     return scaled;
 }
-
-// a face that lets the sun through: SKY and LIGHT with a value
-bool lit_sky_face(const mbsp_t *bsp)
-{
-    for (const mface_t &face : bsp->dfaces) {
-        if (kingpin::lit_sky(Face_Texinfo(bsp, &face))) {
-            return true;
-        }
-    }
-    return false;
-}
 } // namespace
 
 int kpc_light_main(const std::vector<std::string> &args)
@@ -250,6 +239,16 @@ int kpc_light_main(const std::vector<std::string> &args)
 
 namespace kingpin
 {
+bool lit_sky_face(const mbsp_t *bsp)
+{
+    for (const mface_t &face : bsp->dfaces) {
+        if (lit_sky(Face_Texinfo(bsp, &face))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void light_defaults(const mbsp_t *bsp)
 {
     if (bsp->loadversion->game != &gamedef_kingpin) {
