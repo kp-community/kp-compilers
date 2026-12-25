@@ -90,26 +90,11 @@ static bspx_decoupled_lm_perface record_at(
     return records.at(Face_GetNum(&bsp, face));
 }
 
-// the map text with keys added to its worldspawn
-static std::string with_worldspawn_keys(std::string map, const std::string &keys)
-{
-    const std::string worldspawn = "\"classname\" \"worldspawn\"\n";
-    return map.insert(map.find(worldspawn) + worldspawn.size(), keys);
-}
-
 // a func_group box of the floor texture with the given luxel size key
 static std::string sized_group(const std::string &size, const qvec3d &mins, const qvec3d &maxs)
 {
     return "{\n\"classname\" \"func_group\"\n\"_world_units_per_luxel\" \"" + size + "\"\n" +
            KingpinBox(mins, maxs, "kpc/floor 0 0 0 1 1 0 0 0") + "}\n";
-}
-
-static kingpin_compiled_t light_text(
-    const std::string &name, const std::string &text, const std::vector<std::string> &light_args = {})
-{
-    const fs::path map = KingpinTestDir() / name;
-    KingpinWriteText(map, text);
-    return KingpinLight(map, light_args);
 }
 
 // the text of a map in testmaps/kingpin
@@ -234,26 +219,15 @@ TEST_F(kingpinLightmaps, copyNearDirect)
     const std::string group_key = "\"_world_units_per_luxel\" \"4\"\n";
     ASSERT_NE(text.find(group_key), std::string::npos);
     text.erase(text.find(group_key), group_key.size());
-    const fs::path map = KingpinTestDir() / "fine_no_keys.map";
-    KingpinWriteText(map, text);
-    const fs::path bsp = KingpinCompile(map).bsp;
-    const mbsp_t direct = KingpinLightBsp(bsp).data;
-    const mbsp_t copy = KingpinLightBsp(bsp, {"-world_units_per_luxel", "16"}).data;
-    ASSERT_EQ(copy.dfaces.size(), direct.dfaces.size());
+    const fs::path bsp = KingpinCompileText("fine_no_keys.map", text).bsp;
+    const auto direct = KingpinFaceLightmaps(KingpinLightBsp(bsp).data);
+    const auto copy = KingpinFaceLightmaps(KingpinLightBsp(bsp, {"-world_units_per_luxel", "16"}).data);
+    ASSERT_EQ(copy.size(), direct.size());
     int largest = 0;
-    for (size_t i = 0; i < direct.dfaces.size(); i++) {
-        const mface_t &a = direct.dfaces[i], &b = copy.dfaces[i];
-        if (a.lightofs < 0) {
-            continue;
-        }
-        ASSERT_EQ(style_count(b), style_count(a)) << i;
-        const size_t bytes = 3 * block_luxels(direct, a);
-        ASSERT_GE(b.lightofs, 0) << i;
-        ASSERT_LE(size_t(a.lightofs) + bytes, direct.dlightdata.size());
-        ASSERT_LE(size_t(b.lightofs) + bytes, copy.dlightdata.size());
-        for (size_t k = 0; k < bytes; k++) {
-            largest =
-                std::max(largest, std::abs(int(direct.dlightdata[a.lightofs + k]) - copy.dlightdata[b.lightofs + k]));
+    for (size_t i = 0; i < direct.size(); i++) {
+        ASSERT_EQ(copy[i].size(), direct[i].size()) << i;
+        for (size_t k = 0; k < direct[i].size(); k++) {
+            largest = std::max(largest, std::abs(int(direct[i][k]) - copy[i][k]));
         }
     }
     EXPECT_LE(largest, 8);
@@ -264,7 +238,7 @@ TEST_F(kingpinLightmaps, optionAsKey)
 {
     const auto [keyed_bsp, keyed] = KingpinLight("kp_light_fine.map");
     const auto [option_bsp, option] =
-        light_text("fine_no_key.map", fine_map_without_key(), {"-world_units_per_luxel", "8"});
+        KingpinLightText("fine_no_key.map", fine_map_without_key(), {"-world_units_per_luxel", "8"});
     const auto keyed_records = fine_records(keyed_bsp, keyed);
     const auto option_records = fine_records(option_bsp, option);
     ASSERT_EQ(keyed_records.size(), keyed.dfaces.size());
@@ -295,9 +269,9 @@ TEST_F(kingpinLightmaps, badGroupSize)
         sized_group("0.5", {64, 64, 0}, {128, 128, 32}) + sized_group("1000", {192, 64, 0}, {256, 128, 32}) +
         sized_group("1000", {192, 192, 0}, {256, 256, 32}) + sized_group("nan", {320, 64, 0}, {384, 128, 32}) +
         sized_group("100", {320, 192, 0}, {384, 256, 32});
-    const fs::path map = KingpinTestDir() / "bad_group_size.map";
-    KingpinWriteText(map, with_worldspawn_keys(KingpinRoomMap({}, groups), "\"_world_units_per_luxel\" \"8\"\n"));
-    const fs::path bsp = KingpinCompile(map).bsp;
+    const fs::path bsp = KingpinCompileText(
+        "bad_group_size.map", KingpinWorldspawnKeys(KingpinRoomMap({}, groups), "\"_world_units_per_luxel\" \"8\"\n"))
+                             .bsp;
     // the texinfo file kpc-bsp wrote beside the .bsp, its size 100 made 1e39
     const fs::path texinfo = fs::path(bsp).replace_extension("texinfo.json");
     const std::vector<uint8_t> bytes = KingpinReadFile(texinfo);
@@ -324,8 +298,8 @@ TEST_F(kingpinLightmaps, badGroupSize)
 
 TEST_F(kingpinLightmaps, badWorldspawnSize)
 {
-    const auto [bsp, data] = light_text(
-        "bad_world_size.map", with_worldspawn_keys(KingpinRoomMap({}), "\"_world_units_per_luxel\" \"2\"\n"));
+    const auto [bsp, data] = KingpinLightText(
+        "bad_world_size.map", KingpinWorldspawnKeys(KingpinRoomMap({}), "\"_world_units_per_luxel\" \"2\"\n"));
     EXPECT_EQ(KingpinLogCount("WARNING: worldspawn \"_world_units_per_luxel\" \"2\" is not a size from 4 to 128 units; "
                               "ignored"),
         1);
@@ -336,8 +310,8 @@ TEST_F(kingpinLightmaps, badWorldspawnSize)
 // the worldspawn key without the underscore is ignored with a warning naming the key
 TEST_F(kingpinLightmaps, worldspawnSpelling)
 {
-    const auto [bsp, data] =
-        light_text("world_spelling.map", with_worldspawn_keys(KingpinRoomMap({}), "\"world_units_per_luxel\" \"8\"\n"));
+    const auto [bsp, data] = KingpinLightText(
+        "world_spelling.map", KingpinWorldspawnKeys(KingpinRoomMap({}), "\"world_units_per_luxel\" \"8\"\n"));
     EXPECT_EQ(
         KingpinLogCount("WARNING: worldspawn \"world_units_per_luxel\" ignored: the key is \"_world_units_per_luxel\""),
         1);
@@ -378,34 +352,21 @@ TEST_F(kingpinLightmaps, refusedOptions)
 // is written
 TEST_F(kingpinLightmaps, ignoredKeys)
 {
-    const mbsp_t plain = KingpinLight("kp_light_room.map", {"-world_units_per_luxel", "8"}).data;
+    const auto plain = KingpinFaceLightmaps(KingpinLight("kp_light_room.map", {"-world_units_per_luxel", "8"}).data);
     const std::string room = map_text("kp_light_room.map");
     size_t warnings = 0;
     for (const auto &[key, value] :
         std::vector<std::pair<std::string, std::string>>{{"_lightmap_scale", "8"}, {"lightmap_scale", "8"},
             {"_lmshift", "3"}, {"_novanilla", "1"}, {"_bspxonly", "1"}, {"_lit2", "1"}, {"_facestyles", "8"}}) {
         SCOPED_TRACE(key);
-        const auto [bsp, data] = light_text("room" + key + ".map",
-            with_worldspawn_keys(room, fmt::format("\"{}\" \"{}\"\n", key, value)), {"-world_units_per_luxel", "8"});
+        const auto [bsp, data] = KingpinLightText("room" + key + ".map",
+            KingpinWorldspawnKeys(room, fmt::format("\"{}\" \"{}\"\n", key, value)), {"-world_units_per_luxel", "8"});
         EXPECT_EQ(KingpinLogCount(fmt::format("WARNING: worldspawn \"{}\" ignored: Kingpin reads", key)), 1);
         EXPECT_EQ(KingpinLogCount("WARNING: worldspawn \""), ++warnings);
         const bspxentries_t bspx = KingpinBspx(bsp);
         EXPECT_FALSE(bspx.contains("LMSHIFT") || bspx.contains("RGBLIGHTING") || bspx.contains("LIGHTINGDIR"));
         EXPECT_FALSE(fs::exists(fs::path(bsp).replace_extension("lit")));
-        ASSERT_EQ(data.dfaces.size(), plain.dfaces.size());
-        for (size_t i = 0; i < plain.dfaces.size(); i++) {
-            const mface_t &a = plain.dfaces[i], &b = data.dfaces[i];
-            if (a.lightofs < 0) {
-                continue;
-            }
-            ASSERT_EQ(style_count(b), style_count(a)) << i;
-            const size_t bytes = 3 * block_luxels(plain, a);
-            ASSERT_GE(b.lightofs, 0) << i;
-            ASSERT_LE(size_t(b.lightofs) + bytes, data.dlightdata.size()) << i;
-            EXPECT_TRUE(std::equal(plain.dlightdata.begin() + a.lightofs, plain.dlightdata.begin() + a.lightofs + bytes,
-                data.dlightdata.begin() + b.lightofs))
-                << i;
-        }
+        EXPECT_EQ(KingpinFaceLightmaps(data), plain);
     }
 }
 
@@ -413,7 +374,7 @@ TEST_F(kingpinLightmaps, ignoredKeys)
 TEST_F(kingpinLightmaps, groupOnly)
 {
     const auto [bsp, data] =
-        light_text("group_only.map", KingpinRoomMap({}, sized_group("4", {64, 64, 0}, {128, 128, 32})));
+        KingpinLightText("group_only.map", KingpinRoomMap({}, sized_group("4", {64, 64, 0}, {128, 128, 32})));
     EXPECT_EQ(KingpinLogCount("fine lightmaps for the whole map at 16 units: "), 1);
     EXPECT_EQ(KingpinLogCount(" faces carry a size"), 1);
     const auto records = fine_records(bsp, data);

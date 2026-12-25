@@ -27,6 +27,7 @@
 #include <common/bsputils.hh>
 #include <common/gamedef_kingpin.hh>
 
+#include <algorithm>
 #include <fstream>
 #include <stdexcept>
 
@@ -102,6 +103,38 @@ kingpin_compiled_t KingpinLightBsp(const fs::path &bsp, const std::vector<std::s
 kingpin_compiled_t KingpinLight(const fs::path &map, const std::vector<std::string> &light_args)
 {
     return KingpinLightBsp(KingpinCompile(map).bsp, light_args);
+}
+
+kingpin_compiled_t KingpinCompileText(const std::string &name, const std::string &text)
+{
+    const fs::path map = KingpinTestDir() / name;
+    KingpinWriteText(map, text);
+    return KingpinCompile(map);
+}
+
+kingpin_compiled_t KingpinLightText(
+    const std::string &name, const std::string &text, const std::vector<std::string> &light_args)
+{
+    return KingpinLightBsp(KingpinCompileText(name, text).bsp, light_args);
+}
+
+std::vector<std::vector<uint8_t>> KingpinFaceLightmaps(const mbsp_t &bsp)
+{
+    std::vector<std::vector<uint8_t>> lightmaps;
+    for (const mface_t &face : bsp.dfaces) {
+        const size_t styles = std::count_if(face.styles.begin(), face.styles.end(), [](uint8_t s) { return s != 255; });
+        const size_t bytes = 3 * styles * faceextents_t(face, bsp, LMSCALE_DEFAULT).numsamples();
+        if (face.lightofs < 0) {
+            lightmaps.emplace_back();
+        } else if (size_t(face.lightofs) + bytes > bsp.dlightdata.size()) {
+            ADD_FAILURE() << "lightmap outside the lump";
+            lightmaps.emplace_back();
+        } else {
+            lightmaps.emplace_back(
+                bsp.dlightdata.begin() + face.lightofs, bsp.dlightdata.begin() + face.lightofs + bytes);
+        }
+    }
+    return lightmaps;
 }
 
 std::vector<uint8_t> KingpinReadFile(const fs::path &path)
@@ -214,6 +247,12 @@ std::string KingpinRoomMap(const std::string &world_brushes, const std::string &
            KingpinBox({-16, 512, 0}, {528, 528, 256}, wall) + world_brushes + "}\n" +
            "{\n\"classname\" \"info_player_start\"\n\"origin\" \"256 488 40\"\n}\n" +
            "{\n\"classname\" \"light\"\n\"origin\" \"256 488 200\"\n\"light\" \"300\"\n}\n" + entities;
+}
+
+std::string KingpinWorldspawnKeys(std::string map, const std::string &keys)
+{
+    const std::string worldspawn = "\"classname\" \"worldspawn\"\n";
+    return map.insert(map.find(worldspawn) + worldspawn.size(), keys);
 }
 
 size_t KingpinLogCount(const std::string &text)

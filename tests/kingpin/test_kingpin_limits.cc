@@ -127,14 +127,6 @@ TEST_F(kingpinLimits, table)
     }
 }
 
-// compiles map text and returns the .bsp
-static kingpin_compiled_t compile_text(const std::string &name, const std::string &text)
-{
-    const fs::path map = KingpinTestDir() / name;
-    KingpinWriteText(map, text);
-    return KingpinCompile(map);
-}
-
 // n point entities with the given keys beside the room's player start and light
 static std::string point_entities(int n, const std::string &keys = {})
 {
@@ -150,7 +142,7 @@ static std::string point_entities(int n, const std::string &keys = {})
 TEST_F(kingpinLimits, entities)
 {
     // worldspawn, the player start, the light and the point entities
-    const auto [bsp, data] = compile_text("entities_2049.map", KingpinRoomMap({}, point_entities(2046)));
+    const auto [bsp, data] = KingpinCompileText("entities_2049.map", KingpinRoomMap({}, point_entities(2046)));
     EXPECT_EQ(EntData_Parse(data).size(), 2049);
     EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
 }
@@ -165,7 +157,7 @@ TEST_F(kingpinLimits, entityLump)
     auto compile = [&](int count, size_t pad) {
         const std::string text = KingpinRoomMap({},
             point_entities(count, keys) + point_entities(1, fmt::format("\"_pad\" \"{}\"\n", std::string(pad, 'y'))));
-        return compile_text(fmt::format("lump_{}.map", n++), text).bsp;
+        return KingpinCompileText(fmt::format("lump_{}.map", n++), text).bsp;
     };
     // the entity lump's length in the header, the same place in IBSP and QBSP
     auto lump_size = [](const fs::path &bsp) {
@@ -271,7 +263,7 @@ TEST_F(kingpinLimits, areas)
 {
     {
         SCOPED_TRACE("256 area records");
-        const auto [bsp, data] = compile_text("areas_256.map", room_chain(255));
+        const auto [bsp, data] = KingpinCompileText("areas_256.map", room_chain(255));
         EXPECT_EQ(data.dareas.size(), 256);
         EXPECT_EQ(file_ident(bsp), Q2_BSPIDENT);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
@@ -279,7 +271,7 @@ TEST_F(kingpinLimits, areas)
     }
     {
         SCOPED_TRACE("257 area records");
-        const auto [bsp, data] = compile_text("areas_257.map", room_chain(256));
+        const auto [bsp, data] = KingpinCompileText("areas_257.map", room_chain(256));
         EXPECT_EQ(data.dareas.size(), 257);
         EXPECT_EQ(file_ident(bsp), Q2_QBISMIDENT);
         EXPECT_EQ(KingpinLogCount("  MAX_MAP_AREAS: 257 areas, more than the 256 Kingpin 1.21 loads"), 1);
@@ -305,7 +297,7 @@ TEST_F(kingpinLimits, brushes)
     // the room's six brushes and the cubes; the engine keeps one brush for itself
     {
         SCOPED_TRACE("8191 brushes");
-        const auto [bsp, data] = compile_text("brushes_8191.map", KingpinRoomMap(cubes(8185)));
+        const auto [bsp, data] = KingpinCompileText("brushes_8191.map", KingpinRoomMap(cubes(8185)));
         EXPECT_EQ(data.dbrushes.size(), 8191);
         EXPECT_EQ(file_ident(bsp), Q2_BSPIDENT);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 0);
@@ -313,7 +305,7 @@ TEST_F(kingpinLimits, brushes)
     }
     {
         SCOPED_TRACE("8192 brushes");
-        const auto [bsp, data] = compile_text("brushes_8192.map", KingpinRoomMap(cubes(8186)));
+        const auto [bsp, data] = KingpinCompileText("brushes_8192.map", KingpinRoomMap(cubes(8186)));
         EXPECT_EQ(data.dbrushes.size(), 8192);
         EXPECT_EQ(file_ident(bsp), Q2_QBISMIDENT);
         EXPECT_EQ(KingpinLogCount("MAX_MAP_"), 1);

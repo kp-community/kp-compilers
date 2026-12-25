@@ -63,6 +63,14 @@ bspxentries_t KingpinBspx(fs::path bsp);
 kingpin_compiled_t KingpinLightBsp(const fs::path &bsp, const std::vector<std::string> &light_args = {});
 // Compiles map as KingpinCompile does, then lights it as KingpinLightBsp does
 kingpin_compiled_t KingpinLight(const fs::path &map, const std::vector<std::string> &light_args = {});
+// Writes text to name in KingpinTestDir() and compiles it as KingpinCompile does
+kingpin_compiled_t KingpinCompileText(const std::string &name, const std::string &text);
+// Compiles text as KingpinCompileText does, then lights it as KingpinLightBsp does
+kingpin_compiled_t KingpinLightText(
+    const std::string &name, const std::string &text, const std::vector<std::string> &light_args = {});
+// each face's lightmap, all its styles, in face order (empty for a face without one): light lays the lightmaps out in
+// the order its threads finish them, so two runs are compared face by face
+std::vector<std::vector<uint8_t>> KingpinFaceLightmaps(const mbsp_t &bsp);
 
 // the 19 lumps of an IBSP file as stored (throws if the header or a lump is outside the file)
 std::array<std::vector<uint8_t>, 19> KingpinRawLumps(const fs::path &bsp);
@@ -86,6 +94,8 @@ const mtexinfo_t *KingpinFaceTexinfo(const mbsp_t &bsp, const qvec3d &point, con
 // around the given world brushes and entities.
 std::string KingpinBox(const qvec3d &mins, const qvec3d &maxs, const std::string &face);
 std::string KingpinRoomMap(const std::string &world_brushes, const std::string &entities = {});
+// map text with keys added to its worldspawn
+std::string KingpinWorldspawnKeys(std::string map, const std::string &keys);
 // the occurrences of text in the lines the running test logged
 size_t KingpinLogCount(const std::string &text);
 

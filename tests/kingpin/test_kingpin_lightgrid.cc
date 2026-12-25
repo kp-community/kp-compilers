@@ -32,19 +32,6 @@ class kingpinLightgrid : public kingpin_test
 {
 };
 
-static kingpin_compiled_t compile_text(const std::string &name, const std::string &text)
-{
-    const fs::path map = KingpinTestDir() / name;
-    KingpinWriteText(map, text);
-    return KingpinCompile(map);
-}
-
-static kingpin_compiled_t light_text(
-    const std::string &name, const std::string &text, const std::vector<std::string> &light_args = {})
-{
-    return KingpinLightBsp(compile_text(name, text).bsp, light_args);
-}
-
 // the light grid in bsp, if it has one
 static std::optional<lightgrid_octree_t> grid_of(const fs::path &bsp)
 {
@@ -81,26 +68,6 @@ static qvec3d floor_luxel(const mbsp_t &bsp, const qvec3d &point)
     return qvec3d(LM_Sample(&bsp, face, nullptr, extents, face->lightofs, {x, y}));
 }
 
-// each face's lightmap bytes, all its styles (none for a face without a lightmap)
-static std::vector<std::vector<uint8_t>> lightmaps_of(const mbsp_t &bsp)
-{
-    std::vector<std::vector<uint8_t>> result;
-    for (const mface_t &face : bsp.dfaces) {
-        const size_t styles = std::count_if(face.styles.begin(), face.styles.end(), [](uint8_t s) { return s != 255; });
-        const size_t bytes = 3 * styles * faceextents_t(face, bsp, LMSCALE_DEFAULT).numsamples();
-        std::vector<uint8_t> &lightmap = result.emplace_back();
-        if (face.lightofs < 0) {
-            continue;
-        }
-        const size_t end = size_t(face.lightofs) + bytes;
-        EXPECT_LE(end, bsp.dlightdata.size());
-        if (end <= bsp.dlightdata.size()) {
-            lightmap.assign(bsp.dlightdata.begin() + face.lightofs, bsp.dlightdata.begin() + end);
-        }
-    }
-    return result;
-}
-
 static double sum(const qvec3d &c)
 {
     return c[0] + c[1] + c[2];
@@ -125,21 +92,22 @@ TEST_F(kingpinLightgrid, onlyWithOption)
 TEST_F(kingpinLightgrid, changesNoLightmap)
 {
     const kingpin_compiled_t room = KingpinCompile("kp_light_room.map");
-    const std::vector<std::vector<uint8_t>> first = lightmaps_of(KingpinLightBsp(room.bsp).data);
-    const std::vector<std::vector<uint8_t>> second = lightmaps_of(KingpinLightBsp(room.bsp).data);
+    const std::vector<std::vector<uint8_t>> first = KingpinFaceLightmaps(KingpinLightBsp(room.bsp).data);
+    const std::vector<std::vector<uint8_t>> second = KingpinFaceLightmaps(KingpinLightBsp(room.bsp).data);
     ASSERT_EQ(first, second);
-    EXPECT_EQ(lightmaps_of(KingpinLightBsp(room.bsp, {"-lightgrid"}).data), first);
+    EXPECT_EQ(KingpinFaceLightmaps(KingpinLightBsp(room.bsp, {"-lightgrid"}).data), first);
 }
 
 // with the grid a sky face has no lightmap (the engine draws none on sky) and so bounces no light; without bounce the
 // other faces keep their bytes (a sky brush under the room's ceiling)
 TEST_F(kingpinLightgrid, skyLosesLightmap)
 {
-    const kingpin_compiled_t room = compile_text(
+    const kingpin_compiled_t room = KingpinCompileText(
         "sky.map", KingpinRoomMap(KingpinBox({224, 224, 240}, {288, 288, 256}, "kpc/sky 0 0 0 1 1 0 4 0")));
-    const std::vector<std::vector<uint8_t>> plain = lightmaps_of(KingpinLightBsp(room.bsp, {"-bounce", "0"}).data);
+    const std::vector<std::vector<uint8_t>> plain =
+        KingpinFaceLightmaps(KingpinLightBsp(room.bsp, {"-bounce", "0"}).data);
     const mbsp_t data = KingpinLightBsp(room.bsp, {"-bounce", "0", "-lightgrid"}).data;
-    const std::vector<std::vector<uint8_t>> grid = lightmaps_of(data);
+    const std::vector<std::vector<uint8_t>> grid = KingpinFaceLightmaps(data);
     ASSERT_EQ(grid.size(), plain.size());
     size_t sky = 0;
     for (size_t i = 0; i < grid.size(); i++) {
@@ -171,11 +139,9 @@ TEST_F(kingpinLightgrid, againstFloor)
 // worldspawn light adds to the grid as it adds to the floor
 TEST_F(kingpinLightgrid, worldspawnLight)
 {
-    std::string ambient = KingpinRoomMap({});
-    const std::string worldspawn = "\"classname\" \"worldspawn\"\n";
-    ambient.insert(ambient.find(worldspawn) + worldspawn.size(), "\"light\" \"30\"\n");
-    const kingpin_compiled_t plain = light_text("plain.map", KingpinRoomMap({}), {"-lightgrid"});
-    const kingpin_compiled_t added = light_text("ambient.map", ambient, {"-lightgrid"});
+    const std::string ambient = KingpinWorldspawnKeys(KingpinRoomMap({}), "\"light\" \"30\"\n");
+    const kingpin_compiled_t plain = KingpinLightText("plain.map", KingpinRoomMap({}), {"-lightgrid"});
+    const kingpin_compiled_t added = KingpinLightText("ambient.map", ambient, {"-lightgrid"});
     const std::optional<lightgrid_octree_t> plain_grid = grid_of(plain.bsp), added_grid = grid_of(added.bsp);
     ASSERT_TRUE(plain_grid && added_grid);
 
@@ -212,7 +178,7 @@ TEST_F(kingpinLightgrid, style)
     const std::string flicker =
         "{\n\"classname\" \"light\"\n\"origin\" \"128 128 128\"\n\"light\" \"300\"\n\"style\" \"6\"\n}\n";
     const std::optional<lightgrid_octree_t> grid =
-        grid_of(light_text("style.map", KingpinRoomMap({}, flicker), {"-lightgrid"}).bsp);
+        grid_of(KingpinLightText("style.map", KingpinRoomMap({}, flicker), {"-lightgrid"}).bsp);
     ASSERT_TRUE(grid);
     EXPECT_GT(sum(grid_at(*grid, {128, 128, 64}, 0)), 0);
     EXPECT_GT(sum(grid_at(*grid, {128, 128, 64}, 6)), 0);
@@ -223,7 +189,7 @@ TEST_F(kingpinLightgrid, clamp)
 {
     const std::string patch = KingpinBox({224, 224, 248}, {288, 288, 256}, "kpc/light_warm 0 0 0 1 1 0 1 10000");
     const std::optional<lightgrid_octree_t> grid =
-        grid_of(light_text("patch.map", KingpinRoomMap(patch), {"-lightgrid"}).bsp);
+        grid_of(KingpinLightText("patch.map", KingpinRoomMap(patch), {"-lightgrid"}).bsp);
     ASSERT_TRUE(grid);
     int brightest = 0;
     for (const lightgrid_leaf_t &leaf : grid->leafs) {

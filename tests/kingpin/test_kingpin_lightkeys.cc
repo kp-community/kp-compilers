@@ -73,9 +73,7 @@ static std::string room(const std::string &light_keys, const std::string &world_
 static kingpin_compiled_t lit(
     const std::string &name, const std::string &map, const std::vector<std::string> &light_args = {})
 {
-    const fs::path path = KingpinTestDir() / (name + ".map");
-    KingpinWriteText(path, map);
-    return KingpinLight(path, light_args);
+    return KingpinLightText(name + ".map", map, light_args);
 }
 
 // the faces' lightmaps in face order (the lump's order follows the threads); two are equal when every byte is within
