@@ -381,7 +381,7 @@ void light_worldspawn(const mbsp_t *bsp)
             light_options.sun2vec.set_value({0, -90, 0}, settings::source::MAP);
             light_options.sun2.set_value(light_options.sun2.value() + added, settings::source::MAP);
             logging::print(
-                "worldspawn{} each add a sun straight down at {} to the second sun\n", further, default_sun_light);
+                "worldspawn{}: each adds a sun straight down at {} to the second sun\n", further, default_sun_light);
         } else {
             logging::print("WARNING: worldspawn{} ignored: a further sun adds only to a second sun that is straight "
                            "down or absent, and not coloured\n",

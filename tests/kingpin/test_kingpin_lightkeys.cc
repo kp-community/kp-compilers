@@ -464,8 +464,8 @@ TEST_F(kingpinLightKeys, furtherSuns)
     EXPECT_EQ(sun_room("light600", second_aimed + kv("_sun2_light", "600")).data,
         sun_room("four", second_aimed + kv("_sun3", "sunpt") + kv("_sun4", "sunpt")).data);
     EXPECT_EQ(
-        1, KingpinLogCount("worldspawn \"_sun3\" \"_sun4\" each add a sun straight down at 200 to the second sun"));
-    EXPECT_EQ(7, KingpinLogCount("each add a sun straight down at 200 to the second sun"));
+        1, KingpinLogCount("worldspawn \"_sun3\" \"_sun4\": each adds a sun straight down at 200 to the second sun"));
+    EXPECT_EQ(7, KingpinLogCount("each adds a sun straight down at 200 to the second sun"));
     EXPECT_EQ(2, KingpinLogCount("ignored beside it: \"_sun2_angle\""));
     EXPECT_EQ(0, KingpinLogCount("worldspawn \"_sun3\" casts"));
 
