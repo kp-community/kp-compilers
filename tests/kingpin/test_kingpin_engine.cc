@@ -135,6 +135,34 @@ TEST_F(kingpinEngine, flatLightmap)
     EXPECT_NE(line.find("(SURF_SKY | SURF_WARP)"), std::string::npos) << line;
 }
 
+// the collision loader and the renderer refuse a map whose node names a plane outside the planes (fact_bsp_indices)
+TEST_F(kingpinEngine, indexRefusals)
+{
+    const char *dir = std::getenv("KP_ENGINE_DIR");
+    if (!dir) {
+        GTEST_SKIP() << "KP_ENGINE_DIR is not set";
+    }
+    const fs::path engine(dir);
+
+    // the body of function in source, from its definition to its closing brace
+    const auto body = [](const std::string &source, const std::string &function) {
+        const size_t start = source.find(function);
+        EXPECT_NE(start, std::string::npos) << function;
+        return start == std::string::npos ? std::string() : source.substr(start, source.find("\n}", start) - start);
+    };
+    const std::string cmodel = body(engine_text(engine / "qcommon" / "cmodel.c"), "void CMod_LoadNodes");
+    const size_t cmodel_test = cmodel.find("if (child < 0 || child >= numplanes)");
+    ASSERT_NE(cmodel_test, std::string::npos) << cmodel;
+    EXPECT_NE(cmodel.find("Com_Error (ERR_DROP, \"Map node %i has a bad plane\"", cmodel_test), std::string::npos)
+        << cmodel;
+    const std::string gl_model = body(engine_text(engine / "ref_gl" / "gl_model.c"), "void Mod_LoadNodes");
+    const size_t gl_model_test = gl_model.find("if (p < 0 || p >= loadmodel->numplanes)");
+    ASSERT_NE(gl_model_test, std::string::npos) << gl_model;
+    EXPECT_NE(gl_model.find("ri.Sys_Error (ERR_DROP, \"MOD_LoadBmodel: bad plane number %i of node", gl_model_test),
+        std::string::npos)
+        << gl_model;
+}
+
 // a junior (a light that lights models) takes its colour as three floats after its origin, and the renderer uses it
 // where it uses a dynamic light's colour, which is on 0-1: the scale kpc-bsp writes a light's _color on
 TEST_F(kingpinEngine, juniorColor)
