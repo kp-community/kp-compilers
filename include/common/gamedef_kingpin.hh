@@ -111,6 +111,14 @@ std::span<const ibsp_limit_t> ibsp_limits();
 // Refuses bsp unless it is an IBSP or QBSP 38 file whose header and every lump lie inside it (LoadBSPFile reads the
 // lumps without that check)
 void check_bsp_file(const fs::path &bsp);
+// Refuses (FError) the first record of bsp that names a record outside the lump it points into, for the twelve indices
+// light follows and the engine's loaders refuse: a model's head node and faces; a node's plane, children and faces; a
+// leaf's leaf faces; a leaf face; a face's plane, texinfo and surface edges; a surface edge; an edge's vertices. The
+// message names the lump, the record and the value, e.g. "lump 4 (nodes) record 362 names record -64350 of lump 1
+// (planes), which holds 1352". Not checked, as light never indexes an array with them: brushes and brush sides (light
+// does not read them), a leaf's area and a texinfo's next texture (light does not follow them), a leaf's cluster
+// (light looks it up in the visibility it decompressed, and checks it against the cluster count before it reads a PVS)
+void check_bsp_indices(const mbsp_t &bsp);
 
 // Where load_texture looks for a texture, in order: .tga, .png, .jpg
 std::vector<img::extension_info_t> texture_extensions();

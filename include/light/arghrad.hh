@@ -38,8 +38,9 @@ int kpc_light_main(const std::vector<std::string> &args);
 
 namespace kingpin
 {
-// LoadEntities, after the worldspawn keys: ArghRad's worldspawn keys, then light_defaults; one warning per mis-cased
-// light or worldspawn key (with its count). Nothing for other games.
+// LoadEntities, after the worldspawn keys: the map's indices checked (check_bsp_indices), then ArghRad's worldspawn
+// keys, then light_defaults; one warning per mis-cased light or worldspawn key (with its count). Nothing for other
+// games.
 void light_worldspawn(const mbsp_t *bsp);
 // Kingpin's light defaults as game defaults (a worldspawn key or an option wins), or -classic's
 void light_defaults(const mbsp_t *bsp);

@@ -492,6 +492,71 @@ void check_bsp_file(const fs::path &bsp)
     read_bsp(bsp);
 }
 
+// Refuses the map unless what record `record` of lump `from` names lies inside lump `to`, which holds `size` records:
+// record `first`, or with `count` the records `first` to `first + count - 1`
+static void check_bsp_index(
+    size_t from, size_t record, size_t to, size_t size, int64_t first, std::optional<int64_t> count = std::nullopt)
+{
+    const int64_t records = static_cast<int64_t>(size);
+    if (!count) {
+        if (first < 0 || first >= records) {
+            FError("{} record {} names record {} of {}, which holds {}", lump_name(from), record, first, lump_name(to),
+                size);
+        }
+    } else if (first < 0 || *count < 0 || first > records - *count) {
+        FError("{} record {} names records {} to {} of {}, which holds {}", lump_name(from), record, first,
+            first + *count - 1, lump_name(to), size);
+    }
+}
+
+void check_bsp_indices(const mbsp_t &bsp)
+{
+    // a model's head node or a node's child: node n, or leaf -1 - n
+    const auto check_child = [&bsp](size_t from, size_t record, int64_t child) {
+        if (child >= 0) {
+            check_bsp_index(from, record, Q2_LUMP_NODES, bsp.dnodes.size(), child);
+        } else {
+            check_bsp_index(from, record, Q2_LUMP_LEAFS, bsp.dleafs.size(), -1 - child);
+        }
+    };
+
+    for (size_t i = 0; i < bsp.dmodels.size(); i++) {
+        const dmodelh2_t &model = bsp.dmodels[i];
+        check_child(Q2_LUMP_MODELS, i, model.headnode[0]);
+        check_bsp_index(Q2_LUMP_MODELS, i, Q2_LUMP_FACES, bsp.dfaces.size(), model.firstface, model.numfaces);
+    }
+    for (size_t i = 0; i < bsp.dnodes.size(); i++) {
+        const bsp2_dnode_t &node = bsp.dnodes[i];
+        check_bsp_index(Q2_LUMP_NODES, i, Q2_LUMP_PLANES, bsp.dplanes.size(), node.planenum);
+        check_child(Q2_LUMP_NODES, i, node.children[0]);
+        check_child(Q2_LUMP_NODES, i, node.children[1]);
+        check_bsp_index(Q2_LUMP_NODES, i, Q2_LUMP_FACES, bsp.dfaces.size(), node.firstface, node.numfaces);
+    }
+    for (size_t i = 0; i < bsp.dleafs.size(); i++) {
+        const mleaf_t &leaf = bsp.dleafs[i];
+        check_bsp_index(
+            Q2_LUMP_LEAFS, i, Q2_LUMP_LEAFFACES, bsp.dleaffaces.size(), leaf.firstmarksurface, leaf.nummarksurfaces);
+    }
+    for (size_t i = 0; i < bsp.dleaffaces.size(); i++) {
+        check_bsp_index(Q2_LUMP_LEAFFACES, i, Q2_LUMP_FACES, bsp.dfaces.size(), bsp.dleaffaces[i]);
+    }
+    for (size_t i = 0; i < bsp.dfaces.size(); i++) {
+        const mface_t &face = bsp.dfaces[i];
+        check_bsp_index(Q2_LUMP_FACES, i, Q2_LUMP_PLANES, bsp.dplanes.size(), face.planenum);
+        check_bsp_index(Q2_LUMP_FACES, i, Q2_LUMP_TEXINFO, bsp.texinfo.size(), face.texinfo);
+        check_bsp_index(Q2_LUMP_FACES, i, Q2_LUMP_SURFEDGES, bsp.dsurfedges.size(), face.firstedge, face.numedges);
+    }
+    // a surface edge's sign gives the edge's direction
+    for (size_t i = 0; i < bsp.dsurfedges.size(); i++) {
+        check_bsp_index(Q2_LUMP_SURFEDGES, i, Q2_LUMP_EDGES, bsp.dedges.size(), std::abs(int64_t{bsp.dsurfedges[i]}));
+    }
+    for (size_t i = 0; i < bsp.dedges.size(); i++) {
+        for (const uint32_t vertex : bsp.dedges[i]) {
+            check_bsp_index(Q2_LUMP_EDGES, i, Q2_LUMP_VERTEXES, bsp.dvertexes.size(), vertex);
+        }
+    }
+}
+
 std::vector<img::extension_info_t> texture_extensions()
 {
     std::vector<img::extension_info_t> extensions;
