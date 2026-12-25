@@ -347,11 +347,140 @@ TEST_F(kingpinLightKeys, sunKeys)
             kv("sun2_mangle", "0 -90 0"), {}, true)));
     EXPECT_EQ(second, lightmap("vector2", room(room_light,
         kv("_sun2_light", "150") + kv("_sun2_color", "1 1 0.5") + kv("_sun2_vector", "0 0 -1"), {}, true)));
-    // _sun2 is not a brightness; no sun without a direction key
-    EXPECT_EQ(plain, lightmap("target", room(room_light, kv("_sun2", "150") + kv("sun2_mangle", "0 -90 0"), {}, true)));
-    EXPECT_EQ(1, KingpinLogCount("key \"_sun2\" on worldspawn is not supported yet"));
+    // _sun2 is a target, not a brightness: the second sun straight down at the default strength, 200
+    EXPECT_EQ(lightmap("default", room(room_light, kv("_sun_light", "200") + kv("_sun_angle", "0 -90"), {}, true)),
+        lightmap("target", room(room_light, kv("_sun2", "150") + kv("sun2_mangle", "0 -60 0"), {}, true)));
+    EXPECT_EQ(1, KingpinLogCount("worldspawn \"_sun2\" casts a sun straight down, whatever it names; aim a sun with a "
+                                 "direction key without it; ignored beside it: \"sun2_mangle\""));
+    EXPECT_EQ(0, KingpinLogCount("key \"_sun2\" on worldspawn is not supported yet"));
+    // no sun with a strength and neither a target nor a direction key
     EXPECT_EQ(plain, lightmap("nodirection", room(room_light, sun, {}, true)));
     EXPECT_EQ(plain, lightmap("nodirection2", room(room_light, kv("_sun2_light", "150"), {}, true)));
+}
+
+// the strength of a sun without its strength key, or with 0 there
+static const std::string default_sun_light = "200";
+
+// the lightmaps of the room with the sky window, the worldspawn keys and an info_null "sunpt" off the window's axis
+// for a target key to name. A target sun and a direction key that give the same direction and strength reach the
+// same code, so the sun tests compare such runs byte for byte (.data), not within 1
+static luxels_t sun_room(
+    const std::string &name, const std::string &world_keys, const std::vector<std::string> &light_args = {})
+{
+    const std::string sunpt = "{\n\"classname\" \"info_null\"\n\"targetname\" \"sunpt\"\n\"origin\" \"400 96 64\"\n}\n";
+    return face_luxels(lit(name, room(room_light, world_keys, sunpt, true), light_args).data);
+}
+
+// _sun or _sun_target casts the sun straight down, whatever it names; the direction keys beside it are ignored, with
+// one note per run
+TEST_F(kingpinLightKeys, sunTargetStraightDown)
+{
+    const std::string light = kv("_sun_light", "150");
+    const auto down = sun_room("down", light + kv("_sun_angle", "0 -90"));
+    EXPECT_GT(total(down), total(sun_room("plain", {})));
+    const auto aimed = sun_room("aimed", light + kv("_sun_angle", "0 -60"));
+    EXPECT_NE(aimed.data, down.data);
+    EXPECT_EQ(down.data, sun_room("sun", light + kv("_sun", "sunpt")).data);
+    EXPECT_EQ(down.data, sun_room("sun_target", light + kv("_sun_target", "sunpt")).data);
+    EXPECT_EQ(down.data, sun_room("nothing", light + kv("_sun", "nothing")).data);
+    EXPECT_EQ(down.data, sun_room("angle", light + kv("_sun", "sunpt") + kv("_sun_angle", "0 -60")).data);
+    EXPECT_EQ(
+        down.data, sun_room("vector", light + kv("_sun_target", "sunpt") + kv("_sun_vector", "0.5 0 -0.866")).data);
+    EXPECT_EQ(down.data, sun_room("both", light + kv("_sun", "sunpt") + kv("_sun_target", "sunpt")).data);
+    EXPECT_EQ(sun_room("classic_down", light + kv("_sun_angle", "0 -90"), {"-classic"}).data,
+        sun_room("classic", light + kv("_sun", "sunpt"), {"-classic"}).data);
+    EXPECT_EQ(7, KingpinLogCount("casts a sun straight down, whatever it names"));
+    EXPECT_EQ(5, KingpinLogCount("worldspawn \"_sun\" casts a sun straight down"));
+    EXPECT_EQ(2, KingpinLogCount("worldspawn \"_sun_target\" casts a sun straight down"));
+    EXPECT_EQ(1, KingpinLogCount("ignored beside it: \"_sun_angle\""));
+    EXPECT_EQ(1, KingpinLogCount("ignored beside it: \"_sun_vector\""));
+    EXPECT_EQ(0, KingpinLogCount("on worldspawn is not supported yet"));
+}
+
+// a sun with a target or a direction key and no strength, or 0 there, has the default strength; a strength from the
+// command line is taken as given
+TEST_F(kingpinLightKeys, sunDefaultStrength)
+{
+    const auto plain = sun_room("plain", {});
+    const auto target = sun_room("target", kv("_sun", "sunpt"));
+    EXPECT_GT(total(target), total(plain));
+    EXPECT_EQ(target.data, sun_room("down", kv("_sun_light", default_sun_light) + kv("_sun_angle", "0 -90")).data);
+    EXPECT_EQ(target.data, sun_room("zero", kv("_sun", "sunpt") + kv("_sun_light", "0")).data);
+    const auto aimed = sun_room("aimed", kv("_sun_angle", "0 -60"));
+    EXPECT_EQ(
+        aimed.data, sun_room("aimed_light", kv("_sun_angle", "0 -60") + kv("_sun_light", default_sun_light)).data);
+    EXPECT_EQ(aimed.data, sun_room("aimed_zero", kv("_sun_angle", "0 -60") + kv("_sun_light", "0")).data);
+    EXPECT_EQ(plain.data, sun_room("light_only", kv("_sun_light", "150")).data);
+    EXPECT_EQ(sun_room("down50", kv("_sun_light", "50") + kv("_sun_angle", "0 -90")).data,
+        sun_room("command50", kv("_sun", "sunpt"), {"-sunlight", "50"}).data);
+    EXPECT_EQ(plain.data, sun_room("command0", kv("_sun", "sunpt"), {"-sunlight", "0"}).data);
+}
+
+// _sun2 or _sun2_target casts a second sun straight down, whatever it names; it follows the first sun's rule
+TEST_F(kingpinLightKeys, sun2Target)
+{
+    const auto plain = sun_room("plain", {});
+    const auto second = sun_room("second", kv("_sun2", "sunpt"));
+    EXPECT_EQ(sun_room("first", kv("_sun", "sunpt")).data, second.data);
+    EXPECT_EQ(second.data, sun_room("second_target", kv("_sun2_target", "sunpt")).data);
+    EXPECT_EQ(second.data, sun_room("zero", kv("_sun2", "sunpt") + kv("_sun2_light", "0")).data);
+    EXPECT_EQ(second.data, sun_room("angle", kv("_sun2", "sunpt") + kv("_sun2_angle", "0 -60")).data);
+    EXPECT_EQ(1, KingpinLogCount("ignored beside it: \"_sun2_angle\""));
+    EXPECT_EQ(second.data, sun_room("number", kv("_sun2", "150")).data);
+    // the first sun has no direction
+    EXPECT_EQ(second.data, sun_room("first_light", kv("_sun_light", "150") + kv("_sun2", "sunpt")).data);
+    EXPECT_EQ(sun_room("down50", kv("_sun_light", "50") + kv("_sun_angle", "0 -90")).data,
+        sun_room("light50", kv("_sun2", "sunpt") + kv("_sun2_light", "50")).data);
+    // upstream's sun2 is a strength beside either target key
+    const auto light100 = sun_room("light100", kv("_sun2", "sunpt") + kv("_sun2_light", "100"));
+    EXPECT_EQ(light100.data, sun_room("sun2_100", kv("_sun2", "sunpt") + kv("sun2", "100")).data);
+    EXPECT_EQ(light100.data, sun_room("target_sun2_100", kv("_sun2_target", "sunpt") + kv("sun2", "100")).data);
+    // without a target, along its direction key
+    EXPECT_EQ(sun_room("aimed", kv("_sun_angle", "0 -60")).data, sun_room("aimed2", kv("_sun2_angle", "0 -60")).data);
+    EXPECT_EQ(sun_room("aimed150", kv("_sun_angle", "0 -60") + kv("_sun_light", "150")).data,
+        sun_room("aimed2_150", kv("_sun2_angle", "0 -60") + kv("_sun2_light", "150")).data);
+    // red only (the clamp keeps the hue, so green and blue may lose a little where red is clamped)
+    const auto red = sun_room("red", kv("_sun2", "sunpt") + kv("_sun2_color", "1 0 0"));
+    EXPECT_GT(total(red, 0), total(plain, 0) + (total(second, 0) - total(plain, 0)) / 2);
+    EXPECT_NEAR(double(total(red, 1)), double(total(plain, 1)), total(plain, 1) * 0.02);
+    EXPECT_NEAR(double(total(red, 2)), double(total(plain, 2)), total(plain, 2) * 0.02);
+}
+
+// _sun3, _sun4, _sun3_target and _sun4_target each add a sun straight down at the default strength to a second sun
+// that is straight down or absent and not coloured; beside another second sun they are ignored with one warning
+TEST_F(kingpinLightKeys, furtherSuns)
+{
+    const auto second = sun_room("second", kv("_sun2", "sunpt"));
+    for (const char *key : {"_sun3", "_sun4", "_sun3_target", "_sun4_target"}) {
+        EXPECT_EQ(second.data, sun_room(std::string("alone") + key, kv(key, "sunpt")).data) << key;
+    }
+    EXPECT_EQ(sun_room("light400", kv("_sun2", "sunpt") + kv("_sun2_light", "400")).data,
+        sun_room("two", kv("_sun2", "sunpt") + kv("_sun3", "sunpt")).data);
+    const std::string first = kv("_sun_target", "sunpt") + kv("_sun_light", "150") + kv("_sun2_target", "sunpt");
+    EXPECT_EQ(sun_room("first_light400", first + kv("_sun2_light", "400")).data,
+        sun_room("three", first + kv("_sun3_target", "sunpt")).data);
+    // one line for the further suns; the second sun's ignored direction key is named once, on its own target's note
+    const std::string second_aimed = kv("_sun2", "sunpt") + kv("_sun2_angle", "45 20");
+    EXPECT_EQ(sun_room("light600", second_aimed + kv("_sun2_light", "600")).data,
+        sun_room("four", second_aimed + kv("_sun3", "sunpt") + kv("_sun4", "sunpt")).data);
+    EXPECT_EQ(
+        1, KingpinLogCount("worldspawn \"_sun3\" \"_sun4\" each add a sun straight down at 200 to the second sun"));
+    EXPECT_EQ(7, KingpinLogCount("each add a sun straight down at 200 to the second sun"));
+    EXPECT_EQ(2, KingpinLogCount("ignored beside it: \"_sun2_angle\""));
+    EXPECT_EQ(0, KingpinLogCount("worldspawn \"_sun3\" casts"));
+
+    const std::string aimed = kv("_sun2_angle", "0 -60");
+    EXPECT_EQ(sun_room("aimed", aimed).data, sun_room("aimed3", aimed + kv("_sun3", "sunpt")).data);
+    EXPECT_EQ(1, KingpinLogCount("WARNING: worldspawn \"_sun3\" ignored: a further sun adds only"));
+    const std::string red = kv("_sun2", "sunpt") + kv("_sun2_color", "1 0 0");
+    EXPECT_EQ(sun_room("red", red).data, sun_room("red4", red + kv("_sun4", "sunpt")).data);
+    EXPECT_EQ(1, KingpinLogCount("WARNING: worldspawn \"_sun4\" ignored: a further sun adds only"));
+
+    // higher digits and a further sun's other keys stay noted
+    EXPECT_EQ(sun_room("plain", {}).data, sun_room("noted", kv("_sun5", "sunpt") + kv("_sun3_light", "100")).data);
+    EXPECT_EQ(1, KingpinLogCount("key \"_sun5\" on worldspawn is not supported yet"));
+    EXPECT_EQ(1, KingpinLogCount("key \"_sun3_light\" on worldspawn is not supported yet"));
+    EXPECT_EQ(0, KingpinLogCount("key \"_sun3\" on worldspawn is not supported yet"));
 }
 
 // the red of the style-0 luxel nearest point, on the world face at point facing normal
