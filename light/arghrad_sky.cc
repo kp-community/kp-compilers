@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace
@@ -48,7 +49,7 @@ namespace
 // the size of the world-aligned grid the lit sky faces are cut on for _sun_ambient
 constexpr double piece_size = 64;
 // the size of the world-aligned grid the lit sky faces are cut on for their own light
-constexpr double sky_light_piece_size = 64;
+constexpr double sky_light_piece_size = 256;
 // at most this many pieces in a cut: a sky box round the whole of the engine's +-4096 world is 98,304 of 64 units
 constexpr double max_sky_pieces = 262144;
 
@@ -111,8 +112,9 @@ double piece_count(const aabb3d &bounds, double size)
     return count;
 }
 
-// cuts the lit sky faces into pieces on a grid of size, appended to out, and when faces_cut is given records each
-// face's pieces by its number; false, with none made, when they would be too many or a face is not finite
+// cuts the lit sky faces into pieces on a grid of size, appended to out, and when faces_cut is given (the sky's own
+// light) leaves out the slivers and records each face's pieces by its number; false, with none made, when they would be
+// too many or a face is not finite
 bool cut_pieces(const mbsp_t *bsp, double size, std::vector<piece_t> &out, std::vector<face_pieces_t> *faces_cut)
 {
     // the lit sky faces, bounded before any piece is made. The models' offsets are those light gives them later: a
@@ -163,19 +165,30 @@ bool cut_pieces(const mbsp_t *bsp, double size, std::vector<piece_t> &out, std::
     for (sky_face_t &sky : faces) {
         const qvec3f normal = Face_Normal(bsp, sky.face);
         const float dist = qv::dot(normal, sky.winding.at(0));
+        // the face's pieces: their areas and centres
+        std::vector<std::pair<double, qvec3f>> cut;
+        sky.winding.dice(size, [&](polylib::winding3f_t &w) { cut.emplace_back(w.area(), w.center() + normal); });
+        // for the sky's own light a sliver, a piece under a quarter of a cell, is left out and not counted, its share
+        // going to the face's other pieces, when the face has a larger piece
+        const double quarter = size * size / 4;
+        const bool larger =
+            std::any_of(cut.begin(), cut.end(), [&](const auto &piece) { return piece.first >= quarter; });
+        const double sliver = faces_cut && larger ? quarter : 0;
         face_pieces_t record{out.size(), 0, 0};
-        sky.winding.dice(size, [&](polylib::winding3f_t &w) {
+        for (const auto &[area, point] : cut) {
+            if (area < sliver) {
+                continue;
+            }
             record.cut++;
-            const qvec3f point = w.center() + normal;
             const mleaf_t *leaf = BSP_FindLeafAtPoint(bsp, &bsp->dmodels[0], point);
             const contentflags_t contents = bsp->loadversion->game->create_contents_from_native(leaf->contents);
             // a piece whose centre is inside a brush is seen by no sample, and gives no light
             if (contents.is_solid() || contents.is_sky()) {
-                return;
+                continue;
             }
             out.push_back({point, normal, dist, sky.face->planenum, sky.face->side, sky.offset,
                 contents.is_liquid() ? nullptr : leaf});
-        });
+        }
         record.end = out.size();
         if (faces_cut) {
             (*faces_cut)[sky.face - bsp->dfaces.data()] = record;

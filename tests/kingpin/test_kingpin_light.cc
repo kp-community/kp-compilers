@@ -22,6 +22,7 @@
 #include "kingpin_test.hh"
 #include "../test_main.hh"
 
+#include <light/arghrad.hh>
 #include <light/light.hh>
 #include <qbsp/qbsp.hh>
 #include <common/bsputils.hh>
@@ -873,6 +874,54 @@ TEST_F(kingpinLight, sunSurfaceColour)
             }
         }
     }
+}
+
+// -classic: the open room under a whole sky ceiling of value 100, direct and with bounce, its floor middle, whole floor
+// and -x wall band within 15% of the original's, and its floor middle at value 50; with bounce, the window map's floor
+// under the window and along arm 1 within 15% of the original's where it is at least 10 bytes, at sky values 50, 100
+// and 200, with its light and (value 200) without (observed from the original tools' output). The ceiling is cut into
+// four pieces of 256 units
+TEST_F(kingpinLight, skyPieces)
+{
+    const auto whole_floor = [](const luxel_t &l) { return l.normal == qvec3d{0, 0, 1} && l.pos[2] == 0; };
+    for (const auto &[args, middle, floor, band, middle50] :
+        {std::tuple{std::vector<std::string>{"-classic", "-bounce", "0"}, 32.4, 25.4, 18.8, 16.0},
+            std::tuple{std::vector<std::string>{"-classic"}, 39.5, 33.8, 29.9, 19.5}}) {
+        const auto luxels = style0_luxels(sky_room("pieces.map", lit_sky_ceiling, {}, args));
+        EXPECT_EQ(surface_light_points(), 4);
+        EXPECT_NEAR(floor_middle(luxels), middle, middle * 0.15) << args.size();
+        EXPECT_NEAR(mean_red(luxels, whole_floor), floor, floor * 0.15) << args.size();
+        EXPECT_NEAR(mean_red(luxels, on_wall_band), band, band * 0.15) << args.size();
+        const auto luxels50 = style0_luxels(sky_room("pieces50.map", "kpc/sky 0 0 0 1 1 0 5 50", {}, args));
+        EXPECT_NEAR(floor_middle(luxels50), middle50, middle50 * 0.15) << args.size();
+    }
+
+    // value, light, the floor under the window and along arm 1 (0: under 10 bytes)
+    for (const auto &[value, light, under, arm1] :
+        {std::tuple{"200", false, 12.1, 0.0}, std::tuple{"50", true, 11.0, 17.3}, std::tuple{"100", true, 14.1, 19.3},
+            std::tuple{"200", true, 20.3, 23.5}}) {
+        const std::string map =
+            replaced_all(sky_window_map({}, light), lit_sky_ceiling, std::string("kpc/sky 0 0 0 1 1 0 5 ") + value);
+        const auto luxels = style0_luxels(KingpinLightText("window.map", map, {"-classic"}).data);
+        EXPECT_NEAR(window_floor(luxels), under, under * 0.15) << value << (light ? " light" : "");
+        if (arm1 > 0) {
+            EXPECT_NEAR(arm1_floor(luxels), arm1, arm1 * 0.15) << value << (light ? " light" : "");
+        }
+    }
+}
+
+// another game's lit sky faces keep one point each, upstream's, after a Kingpin map cut its sky into pieces
+TEST_F(kingpinLight, skyPiecesOtherGame)
+{
+    sky_room("kingpin.map", lit_sky_ceiling, {});
+    EXPECT_EQ(surface_light_points(), 4);
+    const mbsp_t quake2 = quake2_sky_room();
+    size_t lit_sky_faces = 0;
+    for (const mface_t &face : quake2.dfaces) {
+        lit_sky_faces += kingpin::lit_sky(Face_Texinfo(&quake2, &face));
+    }
+    EXPECT_GT(lit_sky_faces, 0);
+    EXPECT_EQ(surface_light_points(), lit_sky_faces);
 }
 
 // at the defaults the lit sky lights at its value in kpc/sky's hue (60 90 191): blue at -classic's level, red and

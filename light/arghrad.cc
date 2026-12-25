@@ -52,7 +52,7 @@ constexpr float default_dirtscale = 0.5f; // calibrated
 constexpr float default_dirtdepth = 128.f;
 constexpr float default_dirtangle = 88.f;
 constexpr float default_surflightscale = 0.115f; // calibrated
-constexpr float default_surflightskyscale = 0.200f; // calibrated
+constexpr float default_surflightskyscale = 0.182f; // calibrated
 // the brightest luxel byte
 constexpr float default_max_luxel = 196.f;
 // upstream's maxlight clamps at twice its value in luxel bytes (write.cc), its Quake II minlight adds 128 per unit
