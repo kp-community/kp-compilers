@@ -17,6 +17,9 @@
     See file, 'COPYING', for details.
 */
 
+// The lit sky faces' own light: each face emits from the centres of its pieces, the face cut on a world-aligned grid of
+// the sky light's own size, with the emitter's cosine at the sky's own scale, like a Lambertian face (observed from the
+// original tools' output).
 // Worldspawn _sun_ambient: a flat level of light on every sample that sees a lit sky face, in place of the lit sky
 // faces' own light (observed from the original tools' output). A sample sees a lit sky face when it has a line of
 // sight to the centre of one of the face's pieces, the face cut on a world-aligned 64-unit grid; what blocks a plain
@@ -26,6 +29,7 @@
 
 #include <light/entities.hh>
 #include <light/light.hh>
+#include <light/surflight.hh>
 #include <light/trace_embree.hh>
 
 #include <common/bspfile.hh>
@@ -41,10 +45,12 @@
 
 namespace
 {
-// the size of the world-aligned grid the lit sky faces are cut on
+// the size of the world-aligned grid the lit sky faces are cut on for _sun_ambient
 constexpr double piece_size = 64;
-// at most this many pieces: a sky box round the whole of the engine's +-4096 world is 98,304
-constexpr double max_sun_ambient_pieces = 262144;
+// the size of the world-aligned grid the lit sky faces are cut on for their own light
+constexpr double sky_light_piece_size = 64;
+// at most this many pieces in a cut: a sky box round the whole of the engine's +-4096 world is 98,304 of 64 units
+constexpr double max_sky_pieces = 262144;
 
 // a piece of a lit sky face
 struct piece_t
@@ -63,9 +69,22 @@ struct piece_t
     const mleaf_t *leaf;
 };
 
+// a lit sky face's pieces in a cut: its range in the cut's list, and how many were cut before those inside a brush
+// were left out (0 for a face that was not cut)
+struct face_pieces_t
+{
+    size_t first = 0;
+    size_t end = 0;
+    size_t cut = 0;
+};
+
 // this run's level and pieces (light runs many times in one process: the tests)
 std::optional<qvec3f> sky_level;
 std::vector<piece_t> pieces;
+// this run's sky value (sky_pieces), and the pieces the lit sky faces emit from, by face number
+std::optional<float> sky_light_value;
+std::vector<piece_t> sky_light_pieces;
+std::vector<face_pieces_t> sky_light_faces;
 // which set of pieces is current: a thread's list of pieces from an earlier set is dropped
 uint32_t pieces_generation = 0;
 // each thread first tries the pieces its last faces saw (neighbouring faces see the same sky), most recent first, at
@@ -80,19 +99,21 @@ struct sky_face_t
     qvec3f offset;
 };
 
-// the pieces dice cuts a winding with these bounds into, at most: per axis, the cells between the split lines
-double piece_count(const aabb3d &bounds)
+// the pieces dice cuts a winding with these bounds into on a grid of size, at most: per axis, the cells between the
+// split lines
+double piece_count(const aabb3d &bounds, double size)
 {
     double count = 1;
     for (int axis = 0; axis < 3; axis++) {
-        count *= std::max(1.0, std::floor((bounds.maxs()[axis] - 1) / piece_size) -
-                                   std::floor((bounds.mins()[axis] + 1) / piece_size) + 1);
+        count *= std::max(
+            1.0, std::floor((bounds.maxs()[axis] - 1) / size) - std::floor((bounds.mins()[axis] + 1) / size) + 1);
     }
     return count;
 }
 
-// cuts the lit sky faces into pieces; false, with none made, when they would be too many or a face is not finite
-bool cut_pieces(const mbsp_t *bsp)
+// cuts the lit sky faces into pieces on a grid of size, appended to out, and when faces_cut is given records each
+// face's pieces by its number; false, with none made, when they would be too many or a face is not finite
+bool cut_pieces(const mbsp_t *bsp, double size, std::vector<piece_t> &out, std::vector<face_pieces_t> *faces_cut)
 {
     // the lit sky faces, bounded before any piece is made. The models' offsets are those light gives them later: a
     // brush entity's origin key
@@ -127,31 +148,50 @@ bool cut_pieces(const mbsp_t *bsp)
                 }
             }
             if (std::isfinite(count)) {
-                count += piece_count(winding.bounds());
+                count += piece_count(winding.bounds(), size);
             }
             faces.push_back({&face, std::move(winding), *offset});
         }
     }
-    if (!(count <= max_sun_ambient_pieces)) {
+    if (!(count <= max_sky_pieces)) {
         return false;
     }
 
+    if (faces_cut) {
+        faces_cut->assign(bsp->dfaces.size(), {});
+    }
     for (sky_face_t &sky : faces) {
         const qvec3f normal = Face_Normal(bsp, sky.face);
         const float dist = qv::dot(normal, sky.winding.at(0));
-        sky.winding.dice(piece_size, [&](polylib::winding3f_t &w) {
+        face_pieces_t record{out.size(), 0, 0};
+        sky.winding.dice(size, [&](polylib::winding3f_t &w) {
+            record.cut++;
             const qvec3f point = w.center() + normal;
             const mleaf_t *leaf = BSP_FindLeafAtPoint(bsp, &bsp->dmodels[0], point);
             const contentflags_t contents = bsp->loadversion->game->create_contents_from_native(leaf->contents);
-            // a piece whose centre is inside a brush is seen by no sample
+            // a piece whose centre is inside a brush is seen by no sample, and gives no light
             if (contents.is_solid() || contents.is_sky()) {
                 return;
             }
-            pieces.push_back({point, normal, dist, sky.face->planenum, sky.face->side, sky.offset,
+            out.push_back({point, normal, dist, sky.face->planenum, sky.face->side, sky.offset,
                 contents.is_liquid() ? nullptr : leaf});
         });
+        record.end = out.size();
+        if (faces_cut) {
+            (*faces_cut)[sky.face - bsp->dfaces.data()] = record;
+        }
     }
     return true;
+}
+
+// the pieces face emits from, or nullptr: for a lit sky face of a Kingpin map that sky_pieces cut for its own light
+const face_pieces_t *sky_light_face(const mbsp_t *bsp, const mface_t *face)
+{
+    if (bsp->loadversion->game != &gamedef_kingpin || !face) {
+        return nullptr;
+    }
+    const size_t i = face - bsp->dfaces.data();
+    return i < sky_light_faces.size() && sky_light_faces[i].cut ? &sky_light_faces[i] : nullptr;
 }
 } // namespace
 
@@ -168,17 +208,25 @@ void sky_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level, std::opti
     sky_level.reset();
     pieces.clear();
     pieces_generation++;
+    sky_light_value.reset();
+    sky_light_pieces.clear();
+    sky_light_faces.clear();
     if (bsp->loadversion->game != &gamedef_kingpin) {
         return;
     }
     // an all-zero level is no level (observed from the original tools' output)
     if (level && *level != qvec3f{}) {
-        if (!cut_pieces(bsp)) {
-            // the sky keeps its own light
-            logging::print("WARNING: _sun_ambient ignored: the lit sky faces are too large or not finite\n");
+        if (!cut_pieces(bsp, piece_size, pieces, nullptr)) {
+            // the lit sky faces light from their centres, upstream's way, at each face's own value: never black
+            logging::print("WARNING: _sun_ambient ignored: the lit sky faces are too large or not finite; each lights "
+                           "from its centre\n");
             return;
         }
         sky_level = level;
+    }
+    sky_light_value = sky_value;
+    if (sky_value && !cut_pieces(bsp, sky_light_piece_size, sky_light_pieces, &sky_light_faces)) {
+        logging::print("WARNING: the lit sky faces are too large or not finite: each lights from its centre\n");
     }
 
     // without a value the lit sky faces give no light of their own: no surface light is made for a black colour. That
@@ -196,12 +244,38 @@ void sky_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level, std::opti
     }
 }
 
-bool sky_light_points(const mbsp_t *, const mface_t *, surfacelight_t &)
+bool sky_light_points(const mbsp_t *bsp, const mface_t *face, surfacelight_t &light)
 {
-    return false;
+    const face_pieces_t *cut = sky_light_face(bsp, face);
+    if (!cut) {
+        return false;
+    }
+    light.points.clear();
+    for (size_t k = cut->first; k < cut->end; k++) {
+        light.points.push_back(sky_light_pieces[k].point);
+    }
+    light.points_before_culling = cut->cut;
+    return true;
 }
 
-void sky_light_style(const mbsp_t *, const mface_t *, surfacelight_t &) { }
+void sky_light_style(const mbsp_t *bsp, const mface_t *face, surfacelight_t &light)
+{
+    if (!sky_light_face(bsp, face) || light.styles.empty()) {
+        return;
+    }
+    // the directional branch scales by surflightscale: the sky's own scale in its place, and the sky's value in place
+    // of the face's
+    const float surflightscale = light_options.surflightscale.value();
+    float scale = surflightscale != 0 ? light_options.surflightskyscale.value() / surflightscale : 0.f;
+    if (*sky_light_value > 0) {
+        scale *= *sky_light_value / Face_Texinfo(bsp, face)->value;
+    }
+    surfacelight_t::per_style_t &style = light.styles.back();
+    style.omnidirectional = false;
+    style.rescale = false;
+    style.intensity *= scale;
+    style.totalintensity *= scale;
+}
 
 lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
 {
