@@ -22,11 +22,14 @@
 #include <light/light.hh>
 #include <common/bspfile.hh>
 #include <common/bsputils.hh>
+#include <common/cmdlib.hh>
 #include <common/gamedef_kingpin.hh>
+#include <common/imglib.hh>
 #include <common/log.hh>
 #include <common/openlevel.hh>
 #include <common/settings.hh>
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <string_view>
@@ -171,6 +174,20 @@ std::string option_argument(const option_t &option, const std::string &text)
     return option.scale == 1.f ? text : fmt::format("{}", number * option.scale);
 }
 
+// colour scaled so that its brightest channel is 255, rounded; white for a colour with no channel above 0
+qvec3b hue(const qvec3f &colour)
+{
+    const float brightest = qv::max(colour);
+    if (!(brightest > 0)) {
+        return {255, 255, 255};
+    }
+    qvec3b scaled;
+    for (int i = 0; i < 3; i++) {
+        scaled[i] = uint8_t(std::lround(std::clamp(colour[i] / brightest, 0.f, 1.f) * 255.f));
+    }
+    return scaled;
+}
+
 // a face that lets the sun through: SKY and LIGHT with a value
 bool lit_sky_face(const mbsp_t *bsp)
 {
@@ -257,20 +274,49 @@ void light_defaults(const mbsp_t *bsp)
     light_options.surflightscale.set_value(default_surflightscale, game);
     light_options.surflightskyscale.set_value(default_surflightskyscale, game);
     light_options.maxlight.set_value(default_max_luxel * maxlight_per_luxel, game);
-    if (classic) {
-        // the original light's surface lights are white, whatever the texture, and get no floor of their own
-        for (size_t i = 0; i < bsp->texinfo.size(); i++) {
-            if (!(bsp->texinfo[i].flags.native_q2 & Q2_SURF_LIGHT)) {
-                continue;
-            }
-            surfflags_t &flags = extended_texinfo_flags[i];
-            if (!flags.surflight_color) {
-                flags.surflight_color = qvec3b{255, 255, 255};
-            }
-            if (!flags.surflight_minlight_scale) {
-                flags.surflight_minlight_scale = 0.f;
-            }
+
+    // A surface light (LIGHT with a value) lights at its value in its texture's hue; under -classic it is white, as the
+    // original light's are whatever the texture, and gets no floor of its own. A lit sky face with a sky colour
+    // (_sun_surface, -sky_surface) takes the hue of that colour times its texture's (-classic: the colour's); the
+    // colour's size never scales the light. A texture that is not found lights white, and its faces bounce neutral
+    // grey (the grey also greys a _surface template that matches it). A .texinfo file's colour wins.
+    const qvec3f &sky_colour = light_options.sky_surface.value();
+    bool sky_tint = light_options.sky_surface.is_changed() && qv::max(sky_colour) > 0;
+    for (const float channel : sky_colour) {
+        sky_tint = sky_tint && std::isfinite(channel) && channel >= 0;
+    }
+    std::set<std::string, case_insensitive_less> missing;
+    for (size_t i = 0; i < bsp->texinfo.size() && i < extended_texinfo_flags.size(); i++) {
+        const mtexinfo_t &texinfo = bsp->texinfo[i];
+        const img::texture *texture = img::find(texinfo.texturename);
+        const bool found = texture && (!texture->pixels.empty() || texture->meta.color_override);
+        if (!found) {
+            missing.insert(texinfo.texturename);
         }
+        surfflags_t &flags = extended_texinfo_flags[i];
+        if (!(texinfo.flags.native_q2 & Q2_SURF_LIGHT) || texinfo.value == 0) {
+            if (!found && !flags.surflight_color) {
+                flags.surflight_color = qvec3b{127, 127, 127};
+            }
+            continue;
+        }
+        if (classic && !flags.surflight_minlight_scale) {
+            flags.surflight_minlight_scale = 0.f;
+        }
+        if (flags.surflight_color) {
+            continue;
+        }
+        const qvec3f base = classic || !found ? qvec3f{255, 255, 255} : qvec3f(texture->averageColor);
+        if (sky_tint && lit_sky(&texinfo)) {
+            const qvec3f tinted = base * sky_colour;
+            flags.surflight_color = hue(qv::max(tinted) > 0 ? tinted : sky_colour);
+        } else {
+            flags.surflight_color = hue(base);
+        }
+    }
+    if (!missing.empty()) {
+        logging::print(
+            "WARNING: {} textures not found: their surface lights are white and they bounce grey\n", missing.size());
     }
 
     sun_checked = false;
