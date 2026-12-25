@@ -70,6 +70,21 @@ one with no effect in `kpc-light` is reported once. Light and worldspawn keys ar
 as `_FADE`) is ignored with a warning. After `kpc-bsp -onlyents`, run `kpc-light -onlyents` to put the switchable
 lights' styles back into the entity lump.
 
+For a final build run `kpc-light -extra4` (4 x 4 supersampling: kp_light_scene lights in 0.8 s against 0.4 s at the
+defaults, `-threads 4`), adding `-emissivequality HIGH` for a map lit mostly by surface lights and `-sunsamples 256`
+for one that uses `_sun_ambient` or `_sunlight_penumbra`. Soft light is the map's to ask for: worldspawn
+`_sunlight_penumbra N` spreads the sun over N degrees; `_deviance N` with `_samples N` on a light softens its shadows
+(each copy of a linear light, `_falloff 0`, keeps the light's full value: use `_falloff 1` or `2`); worldspawn
+`_phong_angle N` smooths the lighting across edges between faces less than N degrees apart (`-nocurve` turns the
+shading off; the luxels just past such an edge still take their light from the face across it). `_sun_ambient` and
+`_sky_ambient` are upstream's sky dome through lit sky faces (`_sunlight2`), far weaker indoors than the original
+light's.
+
+`kpc-light -world_units_per_luxel N`, or worldspawn or brush-entity `_world_units_per_luxel` (4 to 128 units), writes
+fine lightmaps beside the 16-unit ones, which are then made from the fine ones; only an engine that reads them draws
+them. Past Kingpin 1.21's lighting limit the map is written as QBSP with the notice, and `-ibsp` stops: a larger luxel
+size keeps it IBSP. `-lightgrid` writes a light grid, read only by an engine that reads it.
+
 A map that goes past Kingpin 1.21's limits is written as QBSP after a notice (a QBSP map needs an engine that loads
 QBSP); `-ibsp` stops instead, and `kpc-bsp -qbsp` writes QBSP even when the map fits. `kpc-vis` and `kpc-light` decide
 after writing the `.bsp` (the visibility and the entity text grow), and the notice is appended to their log: with
