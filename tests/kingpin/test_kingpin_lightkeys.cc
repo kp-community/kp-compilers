@@ -511,6 +511,42 @@ TEST_F(kingpinLightKeys, sun2Target)
     EXPECT_NEAR(double(total(red, 2)), double(total(dark, 2)), total(dark, 2) * 0.02);
 }
 
+// a sun's colour is scaled to unit length: every grey, white included, gives 0.577 of no colour, and a tint its
+// channels in those ratios (observed from the original tools' output); a colour from the command line is taken as
+// given. Direct light from a sun straight down on the floor below the window, in the room with its light at 1; each
+// byte within 1 of the room's own light plus the white sun's light times the law's factor for its channel
+TEST_F(kingpinLightKeys, sunColourLaw)
+{
+    const auto sun = [](const std::string &name, const std::string &keys, const std::vector<std::string> &args = {}) {
+        return face_luxels(lit(name, room(kv("light", "1"), direct_only + keys, {}, true), args).data);
+    };
+    const luxels_t dark = sun("dark", kv("_sun_angle", "0 90"));
+    const auto scaled = [&](const luxels_t &white, const qvec3d &factor) {
+        luxels_t expected{white.data};
+        for (size_t i = 0; i < expected.data.size() && i < dark.data.size(); i++) {
+            expected.data[i] = uint8_t(std::lround(dark.data[i] + (int(white.data[i]) - dark.data[i]) * factor[i % 3]));
+        }
+        return expected;
+    };
+    for (const auto &[strength, direction, colour] : std::vector<std::array<std::string, 3>>{
+             {"_sun_light", "_sun_angle", "_sun_color"}, {"_sun2_light", "_sun2_angle", "_sun2_color"}}) {
+        const std::string down = kv(strength, "100") + kv(direction, "0 -90");
+        const luxels_t white = sun("white", down);
+        const luxels_t grey = sun("grey", down + kv(colour, "1 1 1"));
+        EXPECT_NE(grey, white);
+        EXPECT_EQ(grey, scaled(white, qvec3d(1, 1, 1) / std::sqrt(3.0))) << colour;
+        for (const char *value : {"0.1 0.1 0.1", "0.5 0.5 0.5", "64 64 64", "255 255 255"}) {
+            EXPECT_EQ(grey, sun("grey_other", down + kv(colour, value))) << colour << ' ' << value;
+        }
+        const luxels_t tint = sun("tint", down + kv(colour, "1 0.5 0.25"));
+        EXPECT_EQ(tint, scaled(white, qv::normalize(qvec3d(1, 0.5, 0.25)))) << colour;
+        EXPECT_EQ(white.data, sun("zero", down + kv(colour, "0 0 0")).data) << colour;
+        EXPECT_EQ(1, KingpinLogCount("worldspawn key \"" + colour + "\" has an invalid value \"0 0 0\"")) << colour;
+    }
+    EXPECT_EQ(sun("white_first", kv("_sun_light", "100") + kv("_sun_angle", "0 -90")).data,
+        sun("command", kv("_sun_light", "100") + kv("_sun_angle", "0 -90"), {"-sunlight_color", "1", "1", "1"}).data);
+}
+
 // the sky window map at another value, or SKY without LIGHT (value "")
 static std::string sky_value_map(const std::string &map, const std::string &value)
 {
