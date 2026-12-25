@@ -92,21 +92,23 @@ texture's hue at the defaults and white under `-classic`. Kingpin's sky no longe
 `-surflightscale 0` darkens it too. A light entity's `_surface` template on a surface light's texture, or on a texture
 that is not found, takes the colour `kpc-light` gives that texture (its hue, white or neutral grey). Whether the sky
 gives its own light, and at what value, follows the original light's table (observed from the original tools' output);
-"a sun key" is `_sun_light` (even alone), `_sun_angle`, `_sun_mangle`, `_sun_vector`, `_sun`, `_sun_target`, the `_sun2`
-keys, `_sun3`, `_sun4` and their target forms:
+the sun keys are `_sun_light` (even alone), `_sun_angle`, `_sun_mangle`, `_sun_vector`, `_sun`, `_sun_target`, `_sun2`,
+`_sun2_target`, `_sun2_light`, `_sun2_angle`, `_sun2_vector`, `_sun3`, `_sun3_target`, `_sun4` and `_sun4_target`:
 - without `_sun_surface` (or `_sky_surface`): each sky face lights at its own value, but not at all beside a sun key or
   a `_sun_ambient` level;
 - one number N: beside a sun key the sky lights at N in place of each face's value (with `_sun_ambient`, the level
-  adds); without a sun key, or for 0, it gives no light of its own. `kpc-light`'s log says which, under upstream's
-  "invalid value" warning for the same key, which is harmless for this form (as for a named `_sun2`);
+  adds); without a sun key, or for 0, it gives no light of its own. Upstream's "invalid value" warning for this form is
+  harmless (as for a named `_sun2`);
 - three numbers, all at most 1: the sky lights at each face's value in that colour's hue (its brightest channel to full;
   any grey and `0 0 0` change nothing), whatever is beside it (a `_sun_ambient` level adds);
 - three numbers, any above 1: each number is its channel's value in place of the face's (`"64 64 64"` is a sky of 64),
   whatever is beside it;
 - any other form (two or four numbers, a negative, above 1,000,000, not a number) is noted and ignored.
 
-The table follows the ArghRad-named sun keys: a sun given with upstream's own key names (`_sunlight`,
-`_sunlight_mangle`, `sun2` as a strength) or on the command line leaves the sky's own light on.
+In a map with a lit sky face, `kpc-light`'s log has a line each time the table turns the sky's own light off or gives it
+another value, naming the key that did it. The table follows these sun keys only: a sun given with upstream's own key
+names (`_sunlight`, `_sunlight_mangle`, `sun2` as a strength) or on the command line leaves the sky's own light on,
+while `_sun_mangle` turns it off.
 
 `_sun_ambient N` (or red green blue, 0 to 255; all 0 is no key) lights every surface that sees a lit sky face with a
 flat N, before bounce, as the original light does; the sky faces then give no light of their own unless `_sun_surface`
@@ -132,10 +134,12 @@ and ignored. `_sunlight_penumbra` softens only the first and second suns, and no
 and fourth. A strength key is one number of magnitude at most 1,000,000. A direction or strength given on the command
 line wins over these keys, and a direction given only there casts a sun at 200, like the same direction as a map key.
 
-`_sun_color` and `_sun2_color` are scaled to unit length, as the original light scales them: any grey, white included,
-gives 0.577 of the sun without a colour, and a tint keeps its channels' ratios at that length (`"1 0.5 0.25"` gives
-0.873 / 0.436 / 0.218). Raise `_sun_light` rather than the colour to brighten a sun. A colour given on the command line
-is used as given; a zero colour, or one with a negative channel, is ignored with a warning.
+`_sun_color` and `_sun2_color`, and only they, are scaled to unit length, as the original light scales them: any grey,
+white included, gives 0.577 of the sun without a colour, and a tint keeps its channels' ratios at that length (`"1 0.5
+0.25"` gives 0.873 / 0.436 / 0.218). Raise `_sun_light` rather than the colour to brighten a sun. Upstream's spellings
+of the same colours (`_sunlight_color`, `sun_color`, `sunlight_color`, `sun2_color`) keep upstream's linear meaning;
+beside `_sun_color` or `_sun2_color` they are ignored, with a note. A colour given on the command line is used as given;
+a zero colour, or one with a negative channel, is ignored with a warning.
 
 Sunlight through a sky opening lights the opening's outline. The original lit about 96 units beyond it on every side;
 enlarge the opening or raise `_sun_light` for that look, and use `_sunlight_penumbra` for a soft edge. `-classic`
