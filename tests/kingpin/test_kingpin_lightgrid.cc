@@ -27,18 +27,22 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 
 class kingpinLightgrid : public kingpin_test
 {
 };
 
-static kingpin_compiled_t light_text(
-    const std::string &name, const std::string &text, const std::vector<std::string> &light_args = {})
+static kingpin_compiled_t compile_text(const std::string &name, const std::string &text)
 {
     const fs::path map = KingpinTestDir() / name;
     KingpinWriteText(map, text);
-    return KingpinLight(map, light_args);
+    return KingpinCompile(map);
+}
+
+static kingpin_compiled_t light_text(
+    const std::string &name, const std::string &text, const std::vector<std::string> &light_args = {})
+{
+    return KingpinLightBsp(compile_text(name, text).bsp, light_args);
 }
 
 // the light grid in bsp, if it has one
@@ -104,9 +108,10 @@ static double sum(const qvec3d &c)
 
 TEST_F(kingpinLightgrid, onlyWithOption)
 {
-    EXPECT_FALSE(grid_of(KingpinLight("kp_light_room.map").bsp));
+    const kingpin_compiled_t room = KingpinCompile("kp_light_room.map");
+    EXPECT_FALSE(grid_of(KingpinLightBsp(room.bsp).bsp));
 
-    const std::optional<lightgrid_octree_t> grid = grid_of(KingpinLight("kp_light_room.map", {"-lightgrid"}).bsp);
+    const std::optional<lightgrid_octree_t> grid = grid_of(KingpinLightBsp(room.bsp, {"-lightgrid"}).bsp);
     ASSERT_TRUE(grid);
     EXPECT_EQ(grid->header.grid_dist, qvec3f(32, 32, 32));
     // the world model's faces span the room's inside, 512 x 512 x 256 from the origin: the grid's points start there
@@ -116,22 +121,24 @@ TEST_F(kingpinLightgrid, onlyWithOption)
 }
 
 // with the grid, every face keeps the lightmap it has without it; two runs without the grid give every face the same
-// bytes, so the comparison is exact
+// bytes, so the comparison is exact (one compile, lit three times, the grid last)
 TEST_F(kingpinLightgrid, changesNoLightmap)
 {
-    const std::vector<std::vector<uint8_t>> first = lightmaps_of(KingpinLight("kp_light_room.map").data);
-    const std::vector<std::vector<uint8_t>> second = lightmaps_of(KingpinLight("kp_light_room.map").data);
+    const kingpin_compiled_t room = KingpinCompile("kp_light_room.map");
+    const std::vector<std::vector<uint8_t>> first = lightmaps_of(KingpinLightBsp(room.bsp).data);
+    const std::vector<std::vector<uint8_t>> second = lightmaps_of(KingpinLightBsp(room.bsp).data);
     ASSERT_EQ(first, second);
-    EXPECT_EQ(lightmaps_of(KingpinLight("kp_light_room.map", {"-lightgrid"}).data), first);
+    EXPECT_EQ(lightmaps_of(KingpinLightBsp(room.bsp, {"-lightgrid"}).data), first);
 }
 
-// with the grid, a sky face has no lightmap (the engine draws none on sky), so it bounces no light: in this room, a sky
-// brush under the ceiling, the other faces' bytes move by at most 1
+// with the grid a sky face has no lightmap (the engine draws none on sky) and so bounces no light; without bounce the
+// other faces keep their bytes (a sky brush under the room's ceiling)
 TEST_F(kingpinLightgrid, skyLosesLightmap)
 {
-    const std::string map = KingpinRoomMap(KingpinBox({224, 224, 240}, {288, 288, 256}, "kpc/sky 0 0 0 1 1 0 4 0"));
-    const std::vector<std::vector<uint8_t>> plain = lightmaps_of(light_text("sky.map", map).data);
-    const mbsp_t data = light_text("sky.map", map, {"-lightgrid"}).data;
+    const kingpin_compiled_t room = compile_text(
+        "sky.map", KingpinRoomMap(KingpinBox({224, 224, 240}, {288, 288, 256}, "kpc/sky 0 0 0 1 1 0 4 0")));
+    const std::vector<std::vector<uint8_t>> plain = lightmaps_of(KingpinLightBsp(room.bsp, {"-bounce", "0"}).data);
+    const mbsp_t data = KingpinLightBsp(room.bsp, {"-bounce", "0", "-lightgrid"}).data;
     const std::vector<std::vector<uint8_t>> grid = lightmaps_of(data);
     ASSERT_EQ(grid.size(), plain.size());
     size_t sky = 0;
@@ -141,10 +148,7 @@ TEST_F(kingpinLightgrid, skyLosesLightmap)
             EXPECT_EQ(data.dfaces[i].lightofs, -1) << "face " << i;
             sky++;
         } else {
-            ASSERT_EQ(grid[i].size(), plain[i].size()) << "face " << i;
-            EXPECT_TRUE(std::equal(grid[i].begin(), grid[i].end(), plain[i].begin(),
-                [](uint8_t a, uint8_t b) { return std::abs(int(a) - int(b)) <= 1; }))
-                << "face " << i;
+            EXPECT_EQ(grid[i], plain[i]) << "face " << i;
         }
     }
     EXPECT_GT(sky, 0);
