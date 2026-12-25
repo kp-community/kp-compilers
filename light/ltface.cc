@@ -2917,6 +2917,19 @@ lightgrid_samples_t CalcLightgridAtPoint(const mbsp_t *bsp, const qvec3f &world_
     LightFace_LocalMin(bsp, face, &lightsurf, lightmaps);
 #endif
 
+    // minlight as LightFace_Min gives it to a face's style 0, added or as a floor (Q2 uses a 0-1 range)
+    if (const float minlight = cfg.minlight.value() * (bsp->loadversion->game->id == GAME_QUAKE_II ? 128.f : 1.f)) {
+        const qvec3f color = cfg.minlight_color.value() * (minlight / 255.0f);
+        result.add(cfg.addminlight.value() ? color : qvec3f{}, 0, {}, 0.f); // a floor needs style 0 too
+        for (auto &sample : result.samples_by_style) {
+            if (!cfg.addminlight.value() && sample.used && sample.style == 0) {
+                for (qvec3f &side : sample.colors)
+                    side = qv::max(side, color);
+                sample.undirectional_color = qv::max(sample.undirectional_color, color);
+            }
+        }
+    }
+
     /* negative lights */
     for (const auto &entity : GetLights()) {
         if (entity->getFormula() == LF_LOCALMIN)
