@@ -66,6 +66,11 @@ struct piece_t
 // this run's level and pieces (light runs many times in one process: the tests)
 std::optional<qvec3f> sky_level;
 std::vector<piece_t> pieces;
+// which set of pieces is current: a thread's list of pieces from an earlier set is dropped
+uint32_t pieces_generation = 0;
+// each thread first tries the pieces its last faces saw (neighbouring faces see the same sky), most recent first, at
+// most this many. The order changes how many rays are traced, never which samples see a piece
+constexpr size_t max_recent_pieces = 64;
 
 // a lit sky face, its winding moved by its model's offset
 struct sky_face_t
@@ -99,6 +104,7 @@ void sun_ambient_pieces(const mbsp_t *bsp, const std::optional<qvec3f> &level)
 {
     sky_level.reset();
     pieces.clear();
+    pieces_generation++;
     // an all-zero level is no level: the sky keeps its own light (observed from the original tools' output)
     if (bsp->loadversion->game != &gamedef_kingpin || !level || *level == qvec3f{}) {
         return;
@@ -197,14 +203,30 @@ lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
     }
     seen.assign(lightsurf.samples.size(), false);
 
+    // the pieces this thread's last faces saw, and for each piece the face it was last tried for
+    thread_local uint32_t generation = 0;
+    thread_local std::vector<size_t> recent;
+    thread_local std::vector<uint32_t> tried;
+    thread_local uint32_t face_count = 0;
+    if (generation != pieces_generation) {
+        generation = pieces_generation;
+        recent.clear();
+        tried.assign(pieces.size(), 0);
+        face_count = 0;
+    }
+    face_count++;
+
     lightmap_t *lightmap = nullptr;
-    for (const piece_t &piece : pieces) {
-        if (waiting.empty()) {
-            break;
+    // traces the waiting samples to piece k, once per face; the samples that see it get the level
+    const auto try_piece = [&](size_t k) {
+        if (tried[k] == face_count) {
+            return;
         }
+        tried[k] = face_count;
+        const piece_t &piece = pieces[k];
         if ((piece.planenum == face->planenum && piece.side == face->side && piece.offset == offset) ||
             (vis_cull && piece.leaf && !Pvs_LeafVisible(bsp, lightsurf.pvs, piece.leaf))) {
-            continue;
+            return;
         }
         rs.clearPushedRays();
         for (int i : waiting) {
@@ -218,7 +240,7 @@ lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
             rs.pushRay(i, point, dir / dist, dist);
         }
         if (!rs.numPushedRays()) {
-            continue;
+            return;
         }
         rs.tracePushedRaysOcclusion(lightsurf.modelinfo, CHANNEL_MASK_DEFAULT);
         bool any_seen = false;
@@ -237,7 +259,23 @@ lightmap_t *sun_ambient(const mbsp_t *bsp, lightsurf_t &lightsurf)
         }
         if (any_seen) {
             std::erase_if(waiting, [](int i) { return seen[i]; });
+            std::erase(recent, k);
+            recent.insert(recent.begin(), k);
+            if (recent.size() > max_recent_pieces) {
+                recent.pop_back();
+            }
         }
+    };
+    thread_local std::vector<size_t> first;
+    first = recent;
+    for (size_t k : first) {
+        if (waiting.empty()) {
+            break;
+        }
+        try_piece(k);
+    }
+    for (size_t k = 0; k < pieces.size() && !waiting.empty(); k++) {
+        try_piece(k);
     }
     return lightmap;
 }
