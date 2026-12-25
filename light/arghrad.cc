@@ -181,6 +181,43 @@ bool lit_sky_face(const mbsp_t *bsp)
     }
     return false;
 }
+
+// light's .bsp at bsp_path given kingpin::flat_lightmaps, written again only when a face got one; the count is
+// appended to light's log, log_path as logging::init takes it. Its checks and load are settle_format's, which follows,
+// and a file that would grow past what settle_format reads is left as light wrote it, with a warning.
+void write_flat_lightmaps(const fs::path &bsp_path, const fs::path &log_path)
+{
+    kingpin::check_bsp_file(bsp_path);
+    fs::path path = bsp_path;
+    bspdata_t bspdata;
+    LoadBSPFile(path, &bspdata);
+    ConvertBSPFormat(&bspdata, &bspver_generic);
+    mbsp_t &bsp = std::get<mbsp_t>(bspdata.bsp);
+    const size_t lighting = bsp.dlightdata.size();
+    const size_t count = kingpin::flat_lightmaps(bsp);
+    if (count == 0) {
+        return;
+    }
+    // light closed its log: what is done is appended to it
+    light_options.logappend.set_value(true, settings::source::COMMANDLINE);
+    logging::init(log_path, light_options);
+    // the file grows by the lightmaps and at most 3 bytes of the lump's padding
+    std::error_code error;
+    const uintmax_t size = fs::file_size(bsp_path, error);
+    if (error || size + (bsp.dlightdata.size() - lighting) + 3 > uintmax_t(INT32_MAX)) {
+        logging::print("WARNING: {} faces with texture axes that span no volume with their normal keep no lightmap: "
+                       "the file would pass {} bytes\n",
+            count, INT32_MAX);
+    } else {
+        // the lightmaps and their offsets fit the format the file was loaded from
+        Q_assert(ConvertBSPFormat(&bspdata, bspdata.loadversion));
+        WriteBSPFile(bsp_path, &bspdata);
+        logging::print("{} faces with texture axes that span no volume with their normal have a flat lightmap in the "
+                       "tone of the lit faces beside them\n",
+            count);
+    }
+    logging::close();
+}
 } // namespace
 
 int kpc_light_main(const std::vector<std::string> &args)
@@ -221,11 +258,16 @@ int kpc_light_main(const std::vector<std::string> &args)
     }
     const int result = light_main(all);
     if (result == 0 && !light_options.litonly.value()) {
-        // light rewrites the entity text, which can grow: an IBSP file no longer open to Kingpin 1.21 becomes QBSP
         const fs::path &source = light_options.sourceMap;
-        kingpin::settle_format(fs::path(source).replace_extension("bsp"), !ibsp.value(),
-            fs::path(source).replace_filename(source.stem().string() + "-light").replace_extension("log"),
-            light_options);
+        const fs::path bsp = fs::path(source).replace_extension("bsp");
+        const fs::path log =
+            fs::path(source).replace_filename(source.stem().string() + "-light").replace_extension("log");
+        if (!light_options.onlyents.value()) {
+            write_flat_lightmaps(bsp, log);
+        }
+        // the entity text light rewrites and the flat lightmaps can grow the file: an IBSP file no longer open to
+        // Kingpin 1.21 becomes QBSP
+        kingpin::settle_format(bsp, !ibsp.value(), log, light_options);
     }
     return result;
 }
