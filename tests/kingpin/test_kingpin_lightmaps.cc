@@ -17,7 +17,7 @@
     See file, 'COPYING', for details.
 */
 
-// Kingpin's fine lightmaps (upstream's DECOUPLED_LM) in kpc-light.
+// Kingpin's fine lightmaps (upstream's DECOUPLED_LM) and flat lightmaps in kpc-light.
 
 #include "kingpin_test.hh"
 
@@ -25,6 +25,7 @@
 
 #include <common/bspxfile.hh>
 #include <common/bsputils.hh>
+#include <common/gamedef_kingpin.hh>
 
 #include <gmock/gmock.h>
 
@@ -416,52 +417,195 @@ TEST_F(kingpinLightmaps, lmshiftBounded)
     }
 }
 
-// a face whose texture axes span no volume with its normal is left without a lightmap, with and without fine
-// lightmaps, and the rest of the map is lit
-TEST_F(kingpinLightmaps, degenerateAxesUnlit)
+// kpc_light_main's exit on bsp, with -path testmaps/kingpin and the extra arguments
+static int light_exit(const fs::path &bsp, const std::vector<std::string> &extra = {})
 {
-    auto [bsp, data] = KingpinCompileText(
-        "degenerate_axes.map", KingpinRoomMap(KingpinBox({192, 192, 0}, {320, 320, 64}, "kpc/floor 3 5 0 1 1 0 0 0")));
-    const mtexinfo_t *top = KingpinFaceTexinfo(data, {256, 256, 64}, {0, 0, 1});
-    ASSERT_NE(top, nullptr);
-    const ptrdiff_t texinfo = top - data.texinfo.data();
+    std::vector<std::string> args{"-noverbose", "-path", KingpinMapsDir().string()};
+    args.insert(args.end(), extra.begin(), extra.end());
+    args.push_back(bsp.string());
+    return kpc_light_main(args);
+}
+
+// the rounded mean per channel of the style-0 lightmaps of faces (style 0 first in each), all their luxels pooled
+static qvec3b pooled_tone(const mbsp_t &bsp, const std::vector<const mface_t *> &faces)
+{
+    std::array<uint64_t, 3> sum{};
+    size_t luxels = 0;
+    for (const mface_t *face : faces) {
+        EXPECT_EQ(face->styles[0], 0);
+        const size_t n = faceextents_t(*face, bsp, LMSCALE_DEFAULT).numsamples();
+        for (size_t i = 0; i < 3 * n; i++) {
+            sum[i % 3] += bsp.dlightdata.at(size_t(face->lightofs) + i);
+        }
+        luxels += n;
+    }
+    EXPECT_GT(luxels, 0u);
+    qvec3b tone;
+    for (int c = 0; c < 3; c++) {
+        tone[c] = uint8_t(std::lround(double(sum[c]) / double(std::max<size_t>(luxels, 1))));
+    }
+    return tone;
+}
+
+// the one value of face's flat lightmap: style 0 alone, 3 bytes for each luxel of its 16-unit size, all alike
+static qvec3b flat_tone(const mbsp_t &bsp, size_t face)
+{
+    const mface_t &f = bsp.dfaces.at(face);
+    EXPECT_GE(f.lightofs, 0);
+    EXPECT_EQ(style_count(f), 1u);
+    EXPECT_EQ(f.styles[0], 0);
+    const std::vector<uint8_t> lightmap = KingpinFaceLightmaps(bsp).at(face);
+    EXPECT_EQ(lightmap.size(), 3u * faceextents_t(f, bsp, LMSCALE_DEFAULT).numsamples());
+    if (lightmap.size() < 3) {
+        return {};
+    }
+    const qvec3b tone{lightmap[0], lightmap[1], lightmap[2]};
+    for (size_t i = 0; i < lightmap.size(); i++) {
+        EXPECT_EQ(lightmap[i], tone[i % 3]) << i;
+    }
+    return tone;
+}
+
+// the face of the world at point facing normal; its index
+static size_t face_at(const mbsp_t &bsp, const qvec3d &point, const qvec3d &normal)
+{
+    const mface_t *face = BSP_FindFaceAtPoint(&bsp, &bsp.dmodels.at(0), point, normal);
+    EXPECT_NE(face, nullptr) << point;
+    return face ? size_t(face - bsp.dfaces.data()) : bsp.dfaces.size();
+}
+
+// A face whose texture axes span no volume with its normal gets a flat style-0 lightmap at its 16-unit size: the tone
+// of the lit faces sharing an edge with it (block A's top), else of every lit face (block B, all of whose faces have
+// such axes); with and without fine lightmaps (their records stay at -1), and in QBSP. A face whose texture coordinates
+// are past the renderer's bounds keeps none.
+TEST_F(kingpinLightmaps, degenerateAxesFlat)
+{
+    const std::string text = KingpinRoomMap(KingpinBox({192, 192, 0}, {320, 320, 64}, "kpc/floor 3 5 0 1 1 0 0 0") +
+                                            KingpinBox({64, 64, 128}, {128, 128, 192}, "kpc/floor 7 9 0 1 1 0 0 0"));
+    auto [bsp, data] = KingpinCompileText("degenerate_axes.map", text);
+    // A's top and its four sides
+    const qvec3d top{256, 256, 64};
+    const std::array<std::pair<qvec3d, qvec3d>, 4> sides{{{{192, 256, 32}, {-1, 0, 0}}, {{320, 256, 32}, {1, 0, 0}},
+        {{256, 192, 32}, {0, -1, 0}}, {{256, 320, 32}, {0, 1, 0}}}};
+    // the texinfos edited: A's top's; B's top and bottom's, its X sides', its Y sides'
+    const std::array<std::pair<qvec3d, qvec3d>, 4> to_edit{
+        {{top, {0, 0, 1}}, {{96, 96, 192}, {0, 0, 1}}, {{128, 96, 160}, {1, 0, 0}}, {{96, 128, 160}, {0, 1, 0}}}};
+    std::vector<int32_t> edited;
+    for (const auto &[point, normal] : to_edit) {
+        const size_t face = face_at(data, point, normal);
+        ASSERT_LT(face, data.dfaces.size());
+        edited.push_back(data.dfaces[face].texinfo);
+    }
     bspdata_t bspdata;
     LoadBSPFile(bsp, &bspdata);
-    texvecf &vecs = std::get<q2bsp_t>(bspdata.bsp).texinfo.at(texinfo).vecs;
-    vecs.set_row(0, {1, 0, 0, 0});
-    vecs.set_row(1, {0, 0, -1, 0});
+    auto &texinfos = std::get<q2bsp_t>(bspdata.bsp).texinfo;
+    for (size_t k = 0; k < edited.size(); k++) {
+        texvecf &vecs = texinfos.at(size_t(edited[k])).vecs;
+        vecs.set_row(0, {1, 0, 0, 0});
+        vecs.set_row(1, k == 3 ? qvec4f{0, 1, 0, 0} : qvec4f{0, 0, -1, 0});
+    }
     WriteBSPFile(bsp, &bspdata);
+    // the same with A's top's coordinates past the renderer's bounds
+    const fs::path far = KingpinTestDir() / "degenerate_axes_far.bsp";
+    texinfos.at(size_t(edited[0])).vecs.set_row(0, {1, 0, 0, 2000000});
+    WriteBSPFile(far, &bspdata);
 
+    const auto edited_texinfo = [&edited](const mface_t &face) {
+        return std::ranges::find(edited, face.texinfo) != edited.end();
+    };
+    // light's lit faces whose axes were not edited: the tone of B, which has no lit neighbour
+    const auto map_tone = [&edited_texinfo](const mbsp_t &lit) {
+        std::vector<const mface_t *> faces;
+        for (const mface_t &face : lit.dfaces) {
+            if (face.lightofs >= 0 && !edited_texinfo(face)) {
+                faces.push_back(&face);
+            }
+        }
+        return pooled_tone(lit, faces);
+    };
+    const auto side_tone = [&sides](const mbsp_t &lit) {
+        std::vector<const mface_t *> faces;
+        for (const auto &[point, normal] : sides) {
+            const size_t face = face_at(lit, point, normal);
+            if (face < lit.dfaces.size()) {
+                faces.push_back(&lit.dfaces[face]);
+            }
+        }
+        return pooled_tone(lit, faces);
+    };
+    const std::string count_line =
+        " faces with texture axes that span no volume with their normal have a flat lightmap";
     size_t warnings = 0;
+    size_t runs = 0;
     for (const std::vector<std::string> &extra :
         std::vector<std::vector<std::string>>{{}, {"-world_units_per_luxel", "8"}}) {
         SCOPED_TRACE(extra.size());
-        std::vector<std::string> args{"-noverbose", "-path", KingpinMapsDir().string()};
-        args.insert(args.end(), extra.begin(), extra.end());
-        args.push_back(bsp.string());
-        EXPECT_EQ(kpc_light_main(args), 0);
+        EXPECT_EQ(light_exit(bsp, extra), 0);
         const mbsp_t lit = KingpinLoad(bsp);
         const auto records = fine_records(bsp, lit);
-        size_t edited = 0;
+        const qvec3b b_tone = map_tone(lit);
+        size_t flat = 0;
         for (size_t i = 0; i < lit.dfaces.size(); i++) {
-            const mface_t &face = lit.dfaces[i];
-            if (face.texinfo != texinfo) {
+            if (!edited_texinfo(lit.dfaces[i])) {
                 continue;
             }
             SCOPED_TRACE(i);
-            edited++;
-            EXPECT_EQ(face.lightofs, -1);
-            EXPECT_TRUE(std::ranges::all_of(face.styles, [](uint8_t style) { return style == 255; }));
+            flat++;
+            const qvec3b tone = flat_tone(lit, i);
+            if (lit.dfaces[i].texinfo == edited[0]) {
+                EXPECT_EQ(faceextents_t(lit.dfaces[i], lit, LMSCALE_DEFAULT).lmsize(), qvec2i(9, 1));
+                EXPECT_EQ(tone, side_tone(lit));
+            } else {
+                EXPECT_EQ(faceextents_t(lit.dfaces[i], lit, LMSCALE_DEFAULT).numsamples(), 5);
+                EXPECT_EQ(tone, b_tone);
+            }
             if (!extra.empty()) {
                 ASSERT_EQ(records.size(), lit.dfaces.size());
                 EXPECT_EQ(records[i].offset, -1);
             }
         }
-        EXPECT_GE(edited, 1u);
-        const mface_t *floor = BSP_FindFaceAtPoint(&lit, &lit.dmodels.at(0), {256, 100, 0}, {0, 0, 1});
-        ASSERT_NE(floor, nullptr);
-        EXPECT_GE(floor->lightofs, 0);
-        warnings += edited;
+        EXPECT_EQ(flat, 7u);
+        EXPECT_GE(lit.dfaces.at(face_at(lit, {256, 100, 0}, {0, 0, 1})).lightofs, 0);
+        warnings += 7;
         EXPECT_EQ(KingpinLogCount("Bad texture axes on face"), warnings);
+        EXPECT_EQ(KingpinLogCount("7" + count_line), ++runs);
     }
+
+    // QBSP: A's top edited in the generic form, lit, still QBSP
+    fs::path qbsp = KingpinTestDir() / "degenerate_axes_qbsp.bsp";
+    KingpinRun({"-qbsp"}, KingpinTestDir() / "degenerate_axes.map", qbsp);
+    bspdata_t qbspdata;
+    LoadBSPFile(qbsp, &qbspdata);
+    ASSERT_TRUE(ConvertBSPFormat(&qbspdata, &bspver_generic));
+    mbsp_t &generic = std::get<mbsp_t>(qbspdata.bsp);
+    const size_t qbsp_top = face_at(generic, top, {0, 0, 1});
+    ASSERT_LT(qbsp_top, generic.dfaces.size());
+    texvecf &vecs = generic.texinfo.at(size_t(generic.dfaces[qbsp_top].texinfo)).vecs;
+    vecs.set_row(0, {1, 0, 0, 0});
+    vecs.set_row(1, {0, 0, -1, 0});
+    ASSERT_TRUE(ConvertBSPFormat(&qbspdata, &bspver_kp_qbsp));
+    WriteBSPFile(qbsp, &qbspdata);
+    EXPECT_EQ(light_exit(qbsp), 0);
+    const std::vector<uint8_t> file = KingpinReadFile(qbsp);
+    ASSERT_GE(file.size(), 4u);
+    EXPECT_EQ(std::string(file.begin(), file.begin() + 4), "QBSP");
+    const mbsp_t lit_qbsp = KingpinLoad(qbsp);
+    EXPECT_EQ(flat_tone(lit_qbsp, qbsp_top), side_tone(lit_qbsp));
+    EXPECT_EQ(KingpinLogCount("1" + count_line), 1u);
+
+    // out of range: A's top keeps no lightmap, B's faces are flat
+    EXPECT_EQ(light_exit(far), 0);
+    const mbsp_t lit_far = KingpinLoad(far);
+    const qvec3b b_tone = map_tone(lit_far);
+    for (size_t i = 0; i < lit_far.dfaces.size(); i++) {
+        const mface_t &face = lit_far.dfaces[i];
+        SCOPED_TRACE(i);
+        if (face.texinfo == edited[0]) {
+            EXPECT_EQ(face.lightofs, -1);
+            EXPECT_TRUE(std::ranges::all_of(face.styles, [](uint8_t style) { return style == 255; }));
+        } else if (edited_texinfo(face)) {
+            EXPECT_EQ(flat_tone(lit_far, i), b_tone);
+        }
+    }
+    EXPECT_EQ(KingpinLogCount("6" + count_line), 1u);
 }
