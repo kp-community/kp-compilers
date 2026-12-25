@@ -20,6 +20,7 @@
 // kpc-light's options and Kingpin's lighting defaults.
 
 #include "kingpin_test.hh"
+#include "../test_main.hh"
 
 #include <light/light.hh>
 #include <qbsp/qbsp.hh>
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <tuple>
 
 class kingpinLight : public kingpin_test
@@ -507,29 +509,31 @@ TEST_F(kingpinLight, sunAmbientCoplanar)
     EXPECT_GT(ceiling, 0);
 }
 
+// the open room under the lit sky, compiled and lit as Quake II by upstream's qbsp and light
+static mbsp_t quake2_sky_room()
+{
+    const fs::path map = KingpinTestDir() / "quake2.map", bsp = KingpinTestDir() / "quake2.bsp";
+    KingpinWriteText(map, sky_room_text(lit_sky_ceiling, {}));
+    kingpin::set_default_game(false);
+    // Kingpin is the default game again when the run ends, however it ends
+    struct kingpin_again_t
+    {
+        ~kingpin_again_t() { kingpin::set_default_game(true); }
+    } const kingpin_again;
+    InitQBSP({"", "-noverbose", "-q2bsp", "-path", KingpinMapsDir().string(), map.string(), bsp.string()});
+    ProcessFile();
+    light_main({"", "-noverbose", "-nodefaultpaths", "-path", KingpinMapsDir().string(), bsp.string()});
+    mbsp_t data = KingpinLoad(bsp);
+    EXPECT_EQ(data.loadversion, &bspver_q2);
+    return data;
+}
+
 // lighting another game's map after a Kingpin map with the key: the key's level and pieces are Kingpin's alone
 TEST_F(kingpinLight, sunAmbientOtherGame)
 {
-    // the room compiled and lit as Quake II by upstream's qbsp and light; each face's lightmap
-    const auto quake2 = [] {
-        const fs::path map = KingpinTestDir() / "quake2.map", bsp = KingpinTestDir() / "quake2.bsp";
-        KingpinWriteText(map, sky_room_text(lit_sky_ceiling, {}));
-        kingpin::set_default_game(false);
-        // Kingpin is the default game again when the run ends, however it ends
-        struct kingpin_again_t
-        {
-            ~kingpin_again_t() { kingpin::set_default_game(true); }
-        } const kingpin_again;
-        InitQBSP({"", "-noverbose", "-q2bsp", "-path", KingpinMapsDir().string(), map.string(), bsp.string()});
-        ProcessFile();
-        light_main({"", "-noverbose", "-nodefaultpaths", "-path", KingpinMapsDir().string(), bsp.string()});
-        const mbsp_t data = KingpinLoad(bsp);
-        EXPECT_EQ(data.loadversion, &bspver_q2);
-        return KingpinFaceLightmaps(data);
-    };
-    const auto before = quake2();
+    const auto before = KingpinFaceLightmaps(quake2_sky_room());
     sky_room("kingpin.map", lit_sky_ceiling, sun_ambient_key("20"));
-    EXPECT_EQ(before, quake2());
+    EXPECT_EQ(before, KingpinFaceLightmaps(quake2_sky_room()));
 }
 
 // where arm 2's floor starts to see a centre of the window's 64-unit pieces, row by row
@@ -728,6 +732,162 @@ TEST_F(kingpinLight, sunAmbientNeedsLitSky)
     EXPECT_EQ(style1,
         style_lightmaps(
             KingpinLightText("styled_ambient.map", sky_window_map(sun_ambient_key("20"), true, styled)).data, 1));
+}
+
+// the count of the last run's surface light points, from this test's log
+static size_t surface_light_points()
+{
+    const std::string text = " surface light points in use";
+    size_t points = 0;
+    for (const std::string &line : get_current_test_log()) {
+        if (const size_t at = line.find(text); at != std::string::npos) {
+            points = std::stoul(line.substr(0, at));
+        }
+    }
+    return points;
+}
+
+// the mean colour of the luxels that pass
+template<typename Pred>
+static qvec3d mean_color(const std::vector<luxel_t> &luxels, Pred pass)
+{
+    qvec3d sum{};
+    size_t n = 0;
+    for (const luxel_t &luxel : luxels) {
+        if (pass(luxel)) {
+            sum += luxel.color;
+            n++;
+        }
+    }
+    EXPECT_GT(n, 0);
+    return n ? sum / double(n) : qvec3d{};
+}
+
+// whether luxel is in the open room's floor middle (x and y 128..384)
+static bool in_floor_middle(const luxel_t &luxel)
+{
+    return on_floor(luxel, 128, 128, 384, 384);
+}
+
+// at the defaults a surface light lights at its value in its texture's hue: a 10,000 patch of kpc/wall (110 92 73) as
+// strongly as one of kpc/light_warm (255 200 140), red the brightest channel of both; -classic: both white, and equal
+TEST_F(kingpinLight, surfaceLightHue)
+{
+    const qvec3d under{256, 256, 0};
+    for (const bool classic : {false, true}) {
+        std::vector<std::string> args{"-bounce", "0"};
+        if (classic) {
+            args.push_back("-classic");
+        }
+        const qvec3d wall = luxels_at(KingpinLightText("hue_wall.map", patch_room("kpc/wall"), args).data, under);
+        const qvec3d warm = luxels_at(KingpinLightText("hue_warm.map", patch_room("kpc/light_warm"), args).data, under);
+        if (classic) {
+            EXPECT_EQ(wall, warm);
+            EXPECT_EQ(wall[0], wall[2]);
+        } else {
+            EXPECT_NEAR(wall[0], warm[0], warm[0] * 0.01);
+            EXPECT_NEAR(wall[1] / wall[0], 92.0 / 110, 0.02 * 92 / 110);
+            EXPECT_NEAR(wall[2] / wall[0], 73.0 / 110, 0.02 * 73 / 110);
+        }
+    }
+}
+
+// a texture that is not found: its surface light is white at full strength, its faces bounce neutral grey, and one
+// warning gives the count
+TEST_F(kingpinLight, missingTexture)
+{
+    const qvec3d under{256, 256, 0};
+    const std::string map = patch_room("kpc/not_found");
+    const qvec3d missing =
+        luxels_at(KingpinLightText("missing.map", map, {"-bounce", "0", "-dirt", "0", "-noextra"}).data, under);
+    EXPECT_EQ(KingpinLogCount("WARNING: 1 textures not found"), 1);
+    EXPECT_EQ(missing[0], missing[1]);
+    EXPECT_EQ(missing[0], missing[2]);
+    const qvec3d classic = luxels_at(KingpinLightText("missing.map", map, {"-classic", "-bounce", "0"}).data, under);
+    EXPECT_NEAR(missing[0], classic[0], classic[0] * 0.01);
+
+    // no texture found: the defaults bounce as with -bouncecolorscale 0
+    const std::string none_found = replaced_all(map, "kpc/", "kpc/not_found_");
+    EXPECT_EQ(KingpinFaceLightmaps(KingpinLightText("none_found.map", none_found).data),
+        KingpinFaceLightmaps(KingpinLightText("none_found.map", none_found, {"-bouncecolorscale", "0"}).data));
+    EXPECT_EQ(KingpinLogCount("WARNING: 3 textures not found"), 2);
+}
+
+// a sky colour at most 1 in every channel (_sun_surface's, here -sky_surface, the same setting): a grey, white and
+// black are no colour; a tint lights the sky at the face's value in the hue of that tint times its texture's
+// (-classic: the tint's), never clamped (observed from the original tools' output)
+TEST_F(kingpinLight, sunSurfaceColour)
+{
+    const std::string ceiling = "kpc/sky 0 0 0 1 1 0 5 400";
+    // kpc/sky's average colour, and a colour's hue: its brightest channel at 1
+    const qvec3d sky{60, 90, 191};
+    const auto hue = [](const qvec3d &c) { return c / qv::max(c); };
+    for (const bool classic : {false, true}) {
+        // the open room lit with the sky colour given as three numbers (none: no colour), and the further arguments
+        const auto lit = [&](const std::string &colour, const std::vector<std::string> &more) {
+            std::vector<std::string> args = more;
+            if (classic) {
+                args.push_back("-classic");
+            }
+            if (!colour.empty()) {
+                args.push_back("-sky_surface");
+                for (size_t at = 0; at < colour.size();) {
+                    const size_t space = std::min(colour.find(' ', at), colour.size());
+                    args.push_back(colour.substr(at, space - at));
+                    at = space + 1;
+                }
+            }
+            return sky_room("colour.map", ceiling, {}, args);
+        };
+        const char *mode = classic ? "-classic" : "defaults";
+
+        const auto plain = KingpinFaceLightmaps(lit({}, {}));
+        for (const std::string grey : {"1 1 1", "0.5 0.5 0.5", "0 0 0"}) {
+            EXPECT_EQ(plain, KingpinFaceLightmaps(lit(grey, {}))) << mode << ' ' << grey;
+        }
+
+        const std::vector<std::string> direct{"-bounce", "0"};
+        const auto none = style0_luxels(lit({}, direct));
+        const qvec3d level = mean_color(none, in_floor_middle);
+        const auto red = style0_luxels(lit("1 0 0", direct));
+        for (const luxel_t &l : red) {
+            if (on_floor(l, -1, -1, 513, 513) || on_wall(l)) {
+                EXPECT_EQ(l.color[1], 0) << mode << ' ' << l.pos;
+                EXPECT_EQ(l.color[2], 0) << mode << ' ' << l.pos;
+            }
+        }
+        EXPECT_NEAR(mean_color(red, in_floor_middle)[0], qv::max(level), qv::max(level) * 0.01) << mode;
+
+        const qvec3d tint{1, 0.5, 0.25};
+        const qvec3d base = classic ? qvec3d{1, 1, 1} : sky;
+        const qvec3d expected = hue(base * tint) / hue(base);
+        const auto tinted = style0_luxels(lit("1 0.5 0.25", direct));
+        const qvec3d tinted_level = mean_color(tinted, in_floor_middle);
+        for (int i = 0; i < 3; i++) {
+            EXPECT_NEAR(tinted_level[i] / level[i], expected[i], expected[i] * 0.03) << mode << " channel " << i;
+        }
+        ASSERT_EQ(tinted.size(), none.size());
+        for (size_t i = 0; i < tinted.size(); i++) {
+            if (qv::max(none[i].color) < 196) {
+                EXPECT_LT(qv::max(tinted[i].color), 196) << mode << ' ' << tinted[i].pos;
+            }
+        }
+    }
+}
+
+// at the defaults the lit sky lights at its value in kpc/sky's hue (60 90 191): blue at -classic's level, red and
+// green in the texture's ratios
+TEST_F(kingpinLight, skyPiecesDefaults)
+{
+    const std::string ceiling = "kpc/sky 0 0 0 1 1 0 5 400";
+    const qvec3d defaults =
+        mean_color(style0_luxels(sky_room("sky_defaults.map", ceiling, {}, {"-bounce", "0", "-dirt", "0", "-noextra"})),
+            in_floor_middle);
+    const qvec3d classic = mean_color(
+        style0_luxels(sky_room("sky_classic.map", ceiling, {}, {"-classic", "-bounce", "0"})), in_floor_middle);
+    EXPECT_NEAR(defaults[2], classic[2], classic[2] * 0.02);
+    EXPECT_NEAR(defaults[0] / defaults[2], 60.0 / 191, 0.02 * 60 / 191);
+    EXPECT_NEAR(defaults[1] / defaults[2], 90.0 / 191, 0.02 * 90 / 191);
 }
 
 TEST_F(kingpinLight, noBspxByDefault)
