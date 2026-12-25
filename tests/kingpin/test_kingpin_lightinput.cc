@@ -30,7 +30,10 @@
 #include <common/gamedef_kingpin.hh>
 #include <common/mathlib.hh>
 
+#include <gmock/gmock.h>
+
 #include <algorithm>
+#include <functional>
 
 class kingpinLightInput : public kingpin_test
 {
@@ -149,4 +152,113 @@ TEST_F(kingpinLightInput, closestEdgeOfFarPoint)
     const int edge = ClosestPointOnPolyBoundary({{0, 0, 0}, {64, 0, 0}, {0, 64, 0}}, {1e30f, 1e30f, 0}).first;
     EXPECT_GE(edge, 0);
     EXPECT_LE(edge, 2);
+}
+
+// kpc-light refuses a map with an index outside the lump it points into, naming the lump, the record and the value,
+// and writes nothing
+TEST_F(kingpinLightInput, badIndexRefused)
+{
+    const fs::path compiled = KingpinCompileText("bad_index.map", KingpinRoomMap({})).bsp;
+
+    // each edit sets one index outside its lump and gives the refusal's text
+    struct bad_index_t
+    {
+        const char *name;
+        const char *file;
+        std::function<std::string(q2bsp_t &)> edit;
+    };
+    const std::vector<bad_index_t> cases{
+        {"node plane", "bad_node_plane.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dnodes.at(0).planenum = -64350;
+                return fmt::format("lump 4 (nodes) record 0 names record -64350 of lump 1 (planes), which holds {}",
+                    bsp.dplanes.size());
+            }},
+        {"node child", "bad_node_child.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dnodes.at(0).children[0] = int32_t(bsp.dnodes.size());
+                return fmt::format(
+                    "lump 4 (nodes) record 0 names record {0} of lump 4 (nodes), which holds {0}", bsp.dnodes.size());
+            }},
+        {"node faces", "bad_node_faces.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dnodes.at(0).firstface = uint16_t(bsp.dfaces.size());
+                bsp.dnodes.at(0).numfaces = 1;
+                return fmt::format(
+                    "lump 4 (nodes) record 0 names records {0} to {0} of lump 6 (faces), which holds {0}",
+                    bsp.dfaces.size());
+            }},
+        {"model faces", "bad_model_faces.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dmodels.at(0).firstface = 0;
+                bsp.dmodels.at(0).numfaces = int32_t(bsp.dfaces.size() + 1);
+                return fmt::format(
+                    "lump 13 (models) record 0 names records 0 to {0} of lump 6 (faces), which holds {0}",
+                    bsp.dfaces.size());
+            }},
+        {"model head node", "bad_model_headnode.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dmodels.at(0).headnode = int32_t(bsp.dnodes.size());
+                return fmt::format(
+                    "lump 13 (models) record 0 names record {0} of lump 4 (nodes), which holds {0}", bsp.dnodes.size());
+            }},
+        {"leaf faces", "bad_leaf_faces.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dleafs.at(1).firstleafface = 0;
+                bsp.dleafs.at(1).numleaffaces = uint16_t(bsp.dleaffaces.size() + 1);
+                return fmt::format(
+                    "lump 8 (leafs) record 1 names records 0 to {0} of lump 9 (leaffaces), which holds {0}",
+                    bsp.dleaffaces.size());
+            }},
+        {"leaf face", "bad_leaf_face.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dleaffaces.at(0) = uint16_t(bsp.dfaces.size());
+                return fmt::format("lump 9 (leaffaces) record 0 names record {0} of lump 6 (faces), which holds {0}",
+                    bsp.dfaces.size());
+            }},
+        {"face plane", "bad_face_plane.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dfaces.at(0).planenum = uint16_t(bsp.dplanes.size());
+                return fmt::format(
+                    "lump 6 (faces) record 0 names record {0} of lump 1 (planes), which holds {0}", bsp.dplanes.size());
+            }},
+        {"face texinfo", "bad_face_texinfo.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dfaces.at(0).texinfo = int16_t(bsp.texinfo.size());
+                return fmt::format("lump 6 (faces) record 0 names record {0} of lump 5 (texinfos), which holds {0}",
+                    bsp.texinfo.size());
+            }},
+        {"face edges", "bad_face_edges.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dfaces.at(0).firstedge = int32_t(bsp.dsurfedges.size());
+                return fmt::format("lump 6 (faces) record 0 names records {0} to {1} of lump 12 (surfedges), which "
+                                   "holds {0}",
+                    bsp.dsurfedges.size(), bsp.dsurfedges.size() + bsp.dfaces.at(0).numedges - 1);
+            }},
+        {"surface edge", "bad_surface_edge.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dsurfedges.at(0) = int32_t(bsp.dedges.size());
+                return fmt::format("lump 12 (surfedges) record 0 names record {0} of lump 11 (edges), which holds {0}",
+                    bsp.dedges.size());
+            }},
+        {"edge vertex", "bad_edge_vertex.bsp",
+            [](q2bsp_t &bsp) {
+                bsp.dedges.at(0)[0] = uint16_t(bsp.dvertexes.size());
+                return fmt::format("lump 11 (edges) record 0 names record {0} of lump 2 (vertexes), which holds {0}",
+                    bsp.dvertexes.size());
+            }},
+    };
+    for (const bad_index_t &bad : cases) {
+        SCOPED_TRACE(bad.name);
+        bspdata_t bspdata;
+        fs::path source = compiled;
+        LoadBSPFile(source, &bspdata);
+        const std::string refusal = bad.edit(std::get<q2bsp_t>(bspdata.bsp));
+        const fs::path bsp = KingpinTestDir() / bad.file;
+        WriteBSPFile(bsp, &bspdata);
+        const std::vector<uint8_t> before = KingpinReadFile(bsp);
+        EXPECT_THAT([&] { light(bsp); }, testing::ThrowsMessage<std::exception>(testing::HasSubstr(refusal)));
+        EXPECT_EQ(KingpinReadFile(bsp), before);
+    }
+    EXPECT_EQ(light(compiled), 0);
 }
