@@ -18,7 +18,7 @@
 */
 
 // What kpc-light does with a map it cannot light as it is: a brush model no entity names, texture axes light cannot
-// use, an index outside its lump, numbers that are not finite.
+// use, an index outside its lump, numbers that are not finite, a lit face outside every model.
 
 #include "kingpin_test.hh"
 
@@ -376,4 +376,33 @@ TEST_F(kingpinLightInput, mapNumbersIgnored)
     ASSERT_EQ(lit_bad.dmodels.size(), 2u);
     ASSERT_GT(lit_bad.dmodels.at(1).numfaces, 0);
     EXPECT_EQ(KingpinFaceLightmaps(lit_bad), KingpinFaceLightmaps(lit_plain));
+}
+
+// a lit face outside every model (named by no model, node or leaf) emits no light and keeps no lightmap; the other
+// faces are lit as without it
+TEST_F(kingpinLightInput, surfaceLightOutsideModels)
+{
+    const auto [bsp, data] = KingpinCompileText("outside_models.map",
+        KingpinRoomMap(KingpinBox({224, 224, 248}, {288, 288, 256}, "kpc/light_warm 0 0 0 1 1 0 1 10000")));
+    const mface_t *lit_face = BSP_FindFaceAtPoint(&data, &data.dmodels.at(0), {256, 256, 248}, {0, 0, -1});
+    ASSERT_NE(lit_face, nullptr);
+    bspdata_t bspdata;
+    fs::path source = bsp;
+    LoadBSPFile(source, &bspdata);
+    auto &faces = std::get<q2bsp_t>(bspdata.bsp).dfaces;
+    faces.push_back(faces.at(lit_face - data.dfaces.data()));
+    const fs::path outside = KingpinTestDir() / "outside_models_appended.bsp";
+    WriteBSPFile(outside, &bspdata);
+
+    EXPECT_EQ(light(bsp), 0);
+    EXPECT_EQ(light(outside), 0);
+    const mbsp_t lit = KingpinLoad(bsp);
+    const mbsp_t lit_outside = KingpinLoad(outside);
+    ASSERT_EQ(lit_outside.dfaces.size(), lit.dfaces.size() + 1);
+    const mface_t &appended = lit_outside.dfaces.back();
+    EXPECT_EQ(appended.lightofs, -1);
+    EXPECT_TRUE(std::ranges::all_of(appended.styles, [](uint8_t style) { return style == 255; }));
+    std::vector<std::vector<uint8_t>> lightmaps = KingpinFaceLightmaps(lit_outside);
+    lightmaps.pop_back();
+    EXPECT_EQ(lightmaps, KingpinFaceLightmaps(lit));
 }
