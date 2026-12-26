@@ -264,7 +264,7 @@ TEST_F(kingpinLightmaps, optionBeatsKey)
 }
 
 // a func_group's size out of bounds or not finite: one warning per value with its count of faces, the map's size
-// used. kpc-bsp writes no size for "nan"; a size past single precision in the texinfo file reads as infinite.
+// used. kpc-bsp reads "nan" as 0; a size past single precision in the texinfo file reads as infinite.
 TEST_F(kingpinLightmaps, badGroupSize)
 {
     const std::string groups =
@@ -285,11 +285,11 @@ TEST_F(kingpinLightmaps, badGroupSize)
     KingpinWriteText(texinfo, text);
     const mbsp_t data = KingpinLightBsp(bsp).data;
 
-    for (const char *value : {"0.5", "1000", "inf"}) {
+    for (const char *value : {"0.5", "1000", "inf", "0"}) {
         SCOPED_TRACE(value);
         EXPECT_EQ(KingpinLogCount(fmt::format("WARNING: \"_world_units_per_luxel\" \"{}\" on ", value)), 1);
     }
-    EXPECT_EQ(KingpinLogCount(" faces is not a size from 4 to 128 units; the map's size is used"), 3);
+    EXPECT_EQ(KingpinLogCount(" faces is not a size from 4 to 128 units; the map's size is used"), 4);
     const auto records = fine_records(bsp, data);
     ASSERT_EQ(records.size(), data.dfaces.size());
     for (const qvec3d &top :

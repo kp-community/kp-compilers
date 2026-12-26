@@ -18,7 +18,7 @@
 */
 
 // What kpc-light does with a map it cannot light as it is: a brush model no entity names, texture axes light cannot
-// use, an index outside its lump.
+// use, an index outside its lump, numbers that are not finite.
 
 #include "kingpin_test.hh"
 
@@ -27,12 +27,15 @@
 #include <common/bspfile_q2.hh>
 #include <common/bspxfile.hh>
 #include <common/bsputils.hh>
+#include <common/entdata.h>
 #include <common/gamedef_kingpin.hh>
 #include <common/mathlib.hh>
+#include <common/settings.hh>
 
 #include <gmock/gmock.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 class kingpinLightInput : public kingpin_test
@@ -273,4 +276,104 @@ TEST_F(kingpinLightInput, badIndexRefused)
         EXPECT_EQ(KingpinReadFile(bsp), before);
     }
     EXPECT_EQ(light(compiled), 0);
+}
+
+// a number from the map that is not finite as a float (nan, inf, past a float's range) is refused as a word is, the
+// setting unchanged, in every number setting; from the command line it is taken as before; a mangle from the map ends
+// at it, finite. An entity value holding one reads as empty
+TEST_F(kingpinLightInput, mapNumbersNotFinite)
+{
+    using settings::setting_error;
+    using settings::source;
+    settings::setting_container settings;
+    settings::setting_scalar scalar(&settings, "scalar", 1);
+    settings::setting_vec3 vec(&settings, "vec", 1, 2, 3);
+    settings::setting_color color(&settings, "color", 255, 128, 0);
+    settings::setting_light light(&settings, "light", &color, 300);
+    settings::setting_mangle mangle(&settings, "mangle", 0, -90, 0);
+    const qvec3f vec_before = vec.value();
+    const qvec3f color_before = color.value();
+    const auto finite = [](const qvec3f &v) {
+        return std::ranges::all_of(v, [](float x) { return std::isfinite(x); });
+    };
+
+    for (const std::string number : {"nan", "-nan", "NAN", "inf", "-inf", "infinity", "1e39", "-3.5e38", "0x1p200"}) {
+        SCOPED_TRACE(number);
+        EXPECT_EQ(settings.set_setting("scalar", number, source::MAP), setting_error::INVALID);
+        EXPECT_EQ(scalar.value(), 1);
+        EXPECT_EQ(settings.set_setting("vec", "1 " + number + " 3", source::MAP), setting_error::INVALID);
+        EXPECT_EQ(vec.value(), vec_before);
+        EXPECT_EQ(settings.set_setting("color", number + " 0 0", source::MAP), setting_error::INVALID);
+        EXPECT_EQ(settings.set_setting("light", number, source::MAP), setting_error::INVALID);
+        EXPECT_EQ(settings.set_setting("light", "1 1 1 " + number, source::MAP), setting_error::INVALID);
+        EXPECT_EQ(color.value(), color_before);
+        EXPECT_EQ(light.value(), 300);
+        for (const std::string &value : {number + " 90 0", "0 " + number + " 0"}) {
+            EXPECT_EQ(settings.set_setting("mangle", value, source::MAP), setting_error::NONE) << value;
+            EXPECT_TRUE(finite(mangle.value())) << value << " " << mangle.value();
+        }
+        mangle.reset();
+
+        // the command line takes it (the scalar is clamped to its bounds, a NaN kept)
+        EXPECT_EQ(settings.set_setting("scalar", number, source::COMMANDLINE), setting_error::NONE);
+        EXPECT_NE(scalar.value(), 1);
+        EXPECT_EQ(settings.set_setting("vec", "1 " + number + " 3", source::COMMANDLINE), setting_error::NONE);
+        EXPECT_FALSE(finite(vec.value())) << vec.value();
+        scalar.reset();
+        vec.reset();
+    }
+    // finite numbers near a float's limits are taken from the map
+    EXPECT_EQ(settings.set_setting("scalar", "3e38", source::MAP), setting_error::NONE);
+    EXPECT_EQ(scalar.value(), 3e38f);
+    EXPECT_EQ(settings.set_setting("scalar", "-1e-30", source::MAP), setting_error::NONE);
+    EXPECT_EQ(scalar.value(), -1e-30f);
+    EXPECT_EQ(settings.set_setting("vec", "3e38 -1e-30 0", source::MAP), setting_error::NONE);
+    EXPECT_EQ(vec.value(), (qvec3f{3e38f, -1e-30f, 0}));
+
+    for (const char *number : {"nan", "inf", "-infinity", "1e999"}) {
+        EXPECT_EQ((entdict_t{{"key", number}}.get_float("key")), 0) << number;
+    }
+    for (const char *value : {"1 nan 2", "1 2 inf", "1e39 0 0"}) {
+        qvec3f v{4, 5, 6};
+        EXPECT_EQ((entdict_t{{"key", value}}.get_vector("key", v)), 0) << value;
+        EXPECT_EQ(v, (qvec3f{0, 0, 0})) << value;
+    }
+    qvec3f v;
+    EXPECT_EQ((entdict_t{{"key", "1 2 3"}}.get_vector("key", v)), 3);
+    EXPECT_EQ(v, (qvec3f{1, 2, 3}));
+}
+
+// numbers from the map that are not finite change no lightmap: worldspawn keys of upstream's settings (each refused
+// with upstream's warning), a light's colour and distance scale, a brush entity's origin and minimum light
+TEST_F(kingpinLightInput, mapNumbersIgnored)
+{
+    const std::vector<std::pair<std::string, std::string>> world_keys{{"_sunlight", "nan"},
+        {"_sunlight_color", "inf 0 0"}, {"_minlight_color", "0 -inf 0"}, {"_bouncescale", "1e39"}};
+    std::string world;
+    for (const auto &[key, value] : world_keys) {
+        world += "\"" + key + "\" \"" + value + "\"\n";
+    }
+    // the room with a light and a func_wall, with the keys given
+    const auto map = [](const std::string &worldspawn_keys, const std::string &light_keys,
+                         const std::string &wall_keys) {
+        const std::string entities = "{\n\"classname\" \"light\"\n\"origin\" \"128 128 128\"\n\"light\" \"200\"\n" +
+                                     light_keys + "}\n{\n\"classname\" \"func_wall\"\n" + wall_keys +
+                                     KingpinBox({192, 192, 0}, {320, 320, 64}, "kpc/wall 0 0 0 1 1 0 0 0") + "}\n";
+        return KingpinWorldspawnKeys(KingpinRoomMap({}, entities), worldspawn_keys);
+    };
+    const fs::path plain = KingpinCompileText("numbers_plain.map", map({}, {}, {})).bsp;
+    const fs::path bad = KingpinCompileText("numbers_bad.map",
+        map(world, "\"_color\" \"inf 1 1\"\n\"wait\" \"nan\"\n", "\"origin\" \"nan 0 0\"\n\"_minlight\" \"inf\"\n"))
+                             .bsp;
+    EXPECT_EQ(light(plain), 0);
+    EXPECT_EQ(light(bad), 0);
+    for (const auto &[key, value] : world_keys) {
+        EXPECT_EQ(
+            KingpinLogCount(fmt::format("WARNING: worldspawn key {} has invalid value of \"{}\"", key, value)), 1u);
+    }
+    const mbsp_t lit_plain = KingpinLoad(plain);
+    const mbsp_t lit_bad = KingpinLoad(bad);
+    ASSERT_EQ(lit_bad.dmodels.size(), 2u);
+    ASSERT_GT(lit_bad.dmodels.at(1).numfaces, 0);
+    EXPECT_EQ(KingpinFaceLightmaps(lit_bad), KingpinFaceLightmaps(lit_plain));
 }
