@@ -96,8 +96,9 @@ bool sky_needs_light(const mbsp_t *bsp);
 std::optional<std::vector<double>> numbers(const std::string &value);
 // kpc_light_main, after light wrote the map: each face of a Kingpin map that light left without a lightmap because it
 // cannot use its texture axes (qbsp's projection test), and that the engine reads a lightmap for (not SKY or WARP),
-// gets a style-0 lightmap of one tone at its 16-unit size, appended to the lighting lump: the luxel mean of the style-0
-// lightmaps of the lit faces sharing an edge with it, else of every lit face's. A face whose geometry or texture
-// coordinates are out of the engine's range keeps none. Returns how many faces got one; 0 for other games.
+// gets a style-0 lightmap of one tone at its 16-unit size with two more luxels on each axis, appended to the lighting
+// lump: the luxel mean of the style-0 lightmaps of the lit faces sharing an edge with it, else of every lit face's. A
+// face whose geometry or texture coordinates are out of the engine's range keeps none. Returns how many faces got one;
+// 0 for other games.
 size_t flat_lightmaps(mbsp_t &bsp);
 } // namespace kingpin
