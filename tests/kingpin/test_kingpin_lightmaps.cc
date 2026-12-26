@@ -405,8 +405,9 @@ static kingpin_compiled_t relit_with_lmshift(std::vector<uint8_t> shifts)
 TEST_F(kingpinLightmaps, lmshiftBounded)
 {
     const size_t faces = KingpinLight("kp_light_room.map").data.dfaces.size();
-    std::vector<uint8_t> big(faces, 0);
-    big.back() = 200;
+    ASSERT_GT(faces, 0u);
+    std::vector<uint8_t> big(faces - 1, 0);
+    big.push_back(200);
     size_t warnings = 0;
     for (const std::vector<uint8_t> &shifts : {std::vector<uint8_t>(faces - 1, 4), big}) {
         SCOPED_TRACE(shifts.size());
