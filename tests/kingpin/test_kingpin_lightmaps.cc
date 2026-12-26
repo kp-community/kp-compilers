@@ -17,7 +17,7 @@
     See file, 'COPYING', for details.
 */
 
-// Kingpin's fine lightmaps (upstream's DECOUPLED_LM) and flat lightmaps in kpc-light.
+// Kingpin's fine lightmaps (upstream's DECOUPLED_LM), flat lightmaps and the lighting's margin in kpc-light.
 
 #include "kingpin_test.hh"
 
@@ -56,6 +56,10 @@ static size_t spaced_bytes(size_t luxels)
 {
     return 3 * ((luxels + 3) & ~size_t(3));
 }
+
+// the zero bytes the lighting ends with after its lightmaps: 3 bytes by 4 styles by the luxels the renderer may read
+// past a lightmap that fits a page (2 x 127 + 2 x 128 + 4)
+constexpr size_t lighting_margin = 6168;
 
 // the DECOUPLED_LM records of bsp, one per face; none without the lump
 static std::vector<bspx_decoupled_lm_perface> fine_records(const fs::path &bsp, const mbsp_t &data)
@@ -118,7 +122,7 @@ static std::string fine_map_without_key()
     return at == std::string::npos ? map : map.erase(at, key.size());
 }
 
-// no size anywhere: no fine lightmaps, and the lighting holds exactly each face's 16-unit lightmap
+// no size anywhere: no fine lightmaps, and the lighting holds exactly each face's 16-unit lightmap and the margin
 TEST_F(kingpinLightmaps, noSize)
 {
     const auto [bsp, data] = KingpinLight("kp_light_room.map");
@@ -131,7 +135,7 @@ TEST_F(kingpinLightmaps, noSize)
         EXPECT_LE(size_t(face.lightofs) + 3 * block_luxels(data, face), data.dlightdata.size());
         total += spaced_bytes(block_luxels(data, face));
     }
-    EXPECT_EQ(total, data.dlightdata.size());
+    EXPECT_EQ(total + lighting_margin, data.dlightdata.size());
     EXPECT_EQ(KingpinLogCount("fine lightmaps"), 0);
 }
 
@@ -174,8 +178,8 @@ TEST_F(kingpinLightmaps, fine)
             EXPECT_NEAR(luxels, hi - lo + 1, 1.f) << axis;
         }
     }
-    // nothing else in the lighting
-    EXPECT_EQ(total, data.dlightdata.size());
+    // nothing else in the lighting but the margin
+    EXPECT_EQ(total + lighting_margin, data.dlightdata.size());
 
     // the north wall's texture is scaled 2 x, the south wall's is not: the same luxel size
     EXPECT_EQ(luxel_size(record_at(records, data, {96, 256, 96}, {0, -1, 0})), qvec2f(8, 8));
@@ -414,7 +418,7 @@ TEST_F(kingpinLightmaps, lmshiftBounded)
         for (const mface_t &face : data.dfaces) {
             total += face.lightofs < 0 ? 0 : spaced_bytes(block_luxels(data, face));
         }
-        EXPECT_EQ(total, data.dlightdata.size());
+        EXPECT_EQ(total + lighting_margin, data.dlightdata.size());
     }
 }
 
@@ -448,10 +452,10 @@ static qvec3b pooled_tone(const mbsp_t &bsp, const std::vector<const mface_t *> 
     return tone;
 }
 
-// the bytes from face's lightofs to the next lightmap's, or to the end of the lighting
+// the bytes from face's lightofs to the next lightmap's, or to the lighting's margin
 static std::vector<uint8_t> lightmap_block(const mbsp_t &bsp, const mface_t &face)
 {
-    size_t end = bsp.dlightdata.size();
+    size_t end = bsp.dlightdata.size() - lighting_margin;
     for (const mface_t &other : bsp.dfaces) {
         if (other.lightofs > face.lightofs) {
             end = std::min(end, size_t(other.lightofs));
@@ -493,9 +497,10 @@ static size_t face_at(const mbsp_t &bsp, const qvec3d &point, const qvec3d &norm
 }
 
 // A face whose texture axes span no volume with its normal gets a flat style-0 lightmap, two luxels larger on each axis
-// than its 16-unit size (the last one ends with the lighting): the tone of the lit faces sharing an edge with it (block
-// A's top), else of every lit face (block B, all of whose faces have such axes); with and without fine lightmaps (their
-// records stay at -1), and in QBSP. A face whose texture coordinates are past the renderer's bounds keeps none.
+// than its 16-unit size (the last one ends where the lighting's margin starts): the tone of the lit faces sharing an
+// edge with it (block A's top), else of every lit face (block B, all of whose faces have such axes); with and without
+// fine lightmaps (their records stay at -1), and in QBSP. A face whose texture coordinates are past the renderer's
+// bounds keeps none.
 TEST_F(kingpinLightmaps, degenerateAxesFlat)
 {
     const std::string text = KingpinRoomMap(KingpinBox({192, 192, 0}, {320, 320, 64}, "kpc/floor 3 5 0 1 1 0 0 0") +
@@ -583,7 +588,7 @@ TEST_F(kingpinLightmaps, degenerateAxesFlat)
         }
         EXPECT_EQ(flat, 7u);
         // the last flat lightmap, of a face whose corners all lie on one texture coordinate that is a multiple of 16,
-        // ends with the lighting, two luxels larger on each axis than light's size
+        // ends where the lighting's margin starts, two luxels larger on each axis than light's size
         const auto last = std::ranges::max_element(lit.dfaces, {}, &mface_t::lightofs);
         ASSERT_TRUE(edited_texinfo(*last));
         std::array<std::set<double>, 2> coordinates;
@@ -596,7 +601,7 @@ TEST_F(kingpinLightmaps, degenerateAxesFlat)
             [](const std::set<double> &axis) { return axis.size() == 1 && std::fmod(*axis.begin(), 16.0) == 0.0; }));
         const faceextents_t last_extents(*last, lit, LMSCALE_DEFAULT);
         EXPECT_EQ(size_t(last->lightofs) + 3 * size_t(last_extents.width() + 2) * size_t(last_extents.height() + 2),
-            lit.dlightdata.size());
+            lit.dlightdata.size() - lighting_margin);
         EXPECT_GE(lit.dfaces.at(face_at(lit, {256, 100, 0}, {0, 0, 1})).lightofs, 0);
         warnings += 7;
         EXPECT_EQ(KingpinLogCount("Bad texture axes on face"), warnings);
@@ -640,4 +645,49 @@ TEST_F(kingpinLightmaps, degenerateAxesFlat)
         }
     }
     EXPECT_EQ(KingpinLogCount("6" + count_line), 1u);
+}
+
+// the end of the furthest lightmap in bsp's lighting, light's 16-unit ones and fine ones, each with its padding to a
+// whole group of 4 luxels
+static size_t lightmaps_end(const fs::path &path, const mbsp_t &bsp)
+{
+    const std::vector<bspx_decoupled_lm_perface> records = fine_records(path, bsp);
+    size_t end = 0;
+    for (size_t i = 0; i < bsp.dfaces.size(); i++) {
+        const mface_t &face = bsp.dfaces[i];
+        if (face.lightofs >= 0) {
+            end = std::max(end, size_t(face.lightofs) + spaced_bytes(block_luxels(bsp, face)));
+        }
+        if (i < records.size() && records[i].offset >= 0) {
+            const size_t luxels = style_count(face) * records[i].lmwidth * records[i].lmheight;
+            end = std::max(end, size_t(records[i].offset) + spaced_bytes(luxels));
+        }
+    }
+    return end;
+}
+
+// the lighting ends with the margin, its zero bytes right after the furthest end of any lightmap, in IBSP and QBSP,
+// with and without fine lightmaps; the file keeps its format
+TEST_F(kingpinLightmaps, lightingMargin)
+{
+    for (const std::string format : {"IBSP", "QBSP"}) {
+        SCOPED_TRACE(format);
+        const fs::path bsp = KingpinCompile(
+            "kp_light_room.map", format == "QBSP" ? std::vector<std::string>{"-qbsp"} : std::vector<std::string>{})
+                                 .bsp;
+        for (const std::vector<std::string> &extra :
+            std::vector<std::vector<std::string>>{{}, {"-world_units_per_luxel", "8"}}) {
+            SCOPED_TRACE(extra.size());
+            EXPECT_EQ(light_exit(bsp, extra), 0);
+            const std::vector<uint8_t> file = KingpinReadFile(bsp);
+            ASSERT_GE(file.size(), 4u);
+            EXPECT_EQ(std::string(file.begin(), file.begin() + 4), format);
+            const mbsp_t lit = KingpinLoad(bsp);
+            EXPECT_EQ(fine_records(bsp, lit).empty(), extra.empty());
+            ASSERT_GT(lit.dlightdata.size(), lighting_margin);
+            EXPECT_EQ(lightmaps_end(bsp, lit), lit.dlightdata.size() - lighting_margin);
+            EXPECT_TRUE(std::all_of(
+                lit.dlightdata.end() - lighting_margin, lit.dlightdata.end(), [](uint8_t byte) { return byte == 0; }));
+        }
+    }
 }
