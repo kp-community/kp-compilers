@@ -101,4 +101,7 @@ std::optional<std::vector<double>> numbers(const std::string &value);
 // face whose geometry or texture coordinates are out of the engine's range keeps none. Returns how many faces got one;
 // 0 for other games.
 size_t flat_lightmaps(mbsp_t &bsp);
+// kpc_light_main, after flat_lightmaps: a Kingpin map's lighting that holds any lightmap ends with the renderer's
+// margin (zero bytes). Returns whether it was appended; false for other games.
+bool append_lighting_margin(mbsp_t &bsp);
 } // namespace kingpin
