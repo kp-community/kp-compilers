@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 
 class kingpinLightKeys : public kingpin_test
@@ -816,30 +817,40 @@ TEST_F(kingpinLightKeys, sunPenumbraWidensEdge)
     EXPECT_GT(soft, sharp);
 }
 
-// the room's (linear) light moved straight above the east edge (x 256) of a slab 160 up: with _deviance and _samples
-// the edge of the slab's shadow is wider and the lit floor as bright
+// the room's (linear) light moved straight above the east edge (x 256) of a slab 112 up: with _deviance and _samples
+// the edge of the slab's shadow is wider and the lit floor as bright. The copies are placed at random within 16 units
+// of the light on each axis (z 160 to 192): 48 units clear of the slab, 64 of the ceiling, and every copy's shadow
+// line on the floor falls at x 294 or less, short of the measured luxel; so a copy's share depends on its distance
+// alone, and the brightness is the same for any random state
 TEST_F(kingpinLightKeys, devianceWidensEdge)
 {
-    const std::string slab = KingpinBox({128, 128, 160}, {256, 384, 168}, "kpc/wall 0 0 0 1 1 0 0 0");
+    const std::string slab = KingpinBox({128, 128, 104}, {256, 384, 112}, "kpc/wall 0 0 0 1 1 0 0 0");
     const auto floor = [&](const std::string &name, const std::string &light_keys) {
-        std::string text = replaced(KingpinRoomMap(slab), "\"origin\" \"256 488 200\"", "\"origin\" \"256 256 240\"");
+        std::string text = replaced(KingpinRoomMap(slab), "\"origin\" \"256 488 200\"", "\"origin\" \"256 256 176\"");
         text = replaced(text, "\"classname\" \"worldspawn\"\n", "\"classname\" \"worldspawn\"\n" + direct_only);
         return lit(name, replaced(text, room_light, light_keys)).data;
     };
     const mbsp_t sharp = floor("sharp", room_light);
-    const mbsp_t soft = floor("soft", room_light + kv("_deviance", "16") + kv("_samples", "16"));
-    EXPECT_GT(edge_luxels(soft, 256, 176, 288), edge_luxels(sharp, 256, 176, 288));
-
+    const int sharp_edge = edge_luxels(sharp, 256, 176, 288);
     // a floor luxel on the lit side, 80 units from the edge
     const qvec3d lit_floor{336, 256, 0}, up{0, 0, 1};
     const double plain = luxel_red(sharp, lit_floor, up);
-    EXPECT_NEAR(luxel_red(soft, lit_floor, up), plain, plain / 10);
-    // 16 copies when _samples is not given
-    EXPECT_NEAR(luxel_red(floor("copies", room_light + kv("_deviance", "16")), lit_floor, up), plain, plain / 10);
     // a light with its own distance scale
     const std::string fade = room_light + kv("_fade", "0.5");
     const double faded = luxel_red(floor("fade", fade), lit_floor, up);
-    EXPECT_NEAR(luxel_red(floor("fade_soft", fade + kv("_deviance", "16")), lit_floor, up), faded, faded / 10);
+
+    for (unsigned int seed = 1; seed <= 8; seed++) {
+        SCOPED_TRACE(seed);
+        std::srand(seed);
+        const mbsp_t soft = floor("soft", room_light + kv("_deviance", "16") + kv("_samples", "16"));
+        EXPECT_GT(edge_luxels(soft, 256, 176, 288), sharp_edge);
+        EXPECT_NEAR(luxel_red(soft, lit_floor, up), plain, plain / 10);
+        // 16 copies when _samples is not given
+        std::srand(seed);
+        EXPECT_NEAR(luxel_red(floor("copies", room_light + kv("_deviance", "16")), lit_floor, up), plain, plain / 10);
+        std::srand(seed);
+        EXPECT_NEAR(luxel_red(floor("fade_soft", fade + kv("_deviance", "16")), lit_floor, up), faded, faded / 10);
+    }
 }
 
 // the red of the luxel nearest toward among those of the wall face at point (facing normal) that lie 8 units or more
