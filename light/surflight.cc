@@ -58,6 +58,12 @@ static void MakeSurfaceLight(const mbsp_t *bsp, const settings::worldspawn_keys 
         return;
     }
 
+    // a face outside every model has no modelinfo and emits no light
+    const modelinfo_t *face_modelinfo = ModelInfoForFace(bsp, face - bsp->dfaces.data());
+    if (face_modelinfo == nullptr) {
+        return;
+    }
+
     auto &surf = LightSurfaces()[face - bsp->dfaces.data()];
 
     // Create face points...
@@ -106,7 +112,6 @@ static void MakeSurfaceLight(const mbsp_t *bsp, const settings::worldspawn_keys 
 
         // Create winding...
         auto winding = polylib::winding3f_t::from_winding_points(poly);
-        auto face_modelinfo = ModelInfoForFace(bsp, face - bsp->dfaces.data());
 
         for (auto &pt : winding) {
             pt += face_modelinfo->offset;
