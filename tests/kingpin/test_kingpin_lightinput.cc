@@ -161,12 +161,18 @@ TEST_F(kingpinLightInput, nearDegenerateAxesFlat)
     }
 }
 
-// a point whose distance to every edge overflows a float still gets an edge
+// a point whose distance to every edge overflows a float still gets an edge; a point at infinity gets an edge and one
+// of the polygon's vertices
 TEST_F(kingpinLightInput, closestEdgeOfFarPoint)
 {
-    const int edge = ClosestPointOnPolyBoundary({{0, 0, 0}, {64, 0, 0}, {0, 64, 0}}, {1e30f, 1e30f, 0}).first;
+    const std::vector<qvec3f> triangle{{0, 0, 0}, {64, 0, 0}, {0, 64, 0}};
+    const int edge = ClosestPointOnPolyBoundary(triangle, {1e30f, 1e30f, 0}).first;
     EXPECT_GE(edge, 0);
     EXPECT_LE(edge, 2);
+    const auto [infinite_edge, vertex] = ClosestPointOnPolyBoundary(triangle, {INFINITY, INFINITY, INFINITY});
+    EXPECT_GE(infinite_edge, 0);
+    EXPECT_LE(infinite_edge, 2);
+    EXPECT_NE(std::ranges::find(triangle, vertex), triangle.end()) << vertex;
 }
 
 // kpc-light refuses a map with an index outside the lump it points into, naming the lump, the record and the value,
