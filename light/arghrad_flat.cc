@@ -19,7 +19,7 @@
 
 // Kingpin's flat lightmaps: a face light leaves without a lightmap because it cannot use its texture axes (qbsp's
 // projection test) gets a lightmap of one tone that covers the size the engine reads, in the tone of the lit faces
-// beside it.
+// beside it. The lighting then ends with a margin the renderer may read past its last lightmap.
 
 #include <light/arghrad.hh>
 
@@ -57,6 +57,10 @@ constexpr int page_height = 128;
 // can each move by one; the tone reads the same at any size, and the renderer never reads past the lightmap (past the
 // lump's end, for the last one, it would refuse the map)
 constexpr int flat_margin = 2;
+// the zero bytes the lighting ends with past its last lightmap: the renderer may size any lightmap one luxel larger at
+// each end of each axis than light does (flat_margin's reason), so it may read the last one, of at most 4 styles and
+// fitting a page, this far past its end; past the lump's end it would refuse the map
+constexpr size_t lighting_margin = 3 * Q2_MAXLIGHTMAPS * (2 * (page_width - 1) + 2 * page_height + 4);
 
 // the vertex numbers of face's corners, if its edges and vertices are in range and it has at least three
 std::optional<std::vector<uint32_t>> face_vertices(const mbsp_t &bsp, const mface_t &face)
@@ -240,5 +244,15 @@ size_t flat_lightmaps(mbsp_t &bsp)
         count++;
     }
     return count;
+}
+
+bool append_lighting_margin(mbsp_t &bsp)
+{
+    if (bsp.loadversion->game != &gamedef_kingpin ||
+        std::ranges::none_of(bsp.dfaces, [](const mface_t &face) { return face.lightofs >= 0; })) {
+        return false;
+    }
+    bsp.dlightdata.resize(bsp.dlightdata.size() + lighting_margin, 0);
+    return true;
 }
 } // namespace kingpin

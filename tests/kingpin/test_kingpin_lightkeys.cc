@@ -29,7 +29,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <set>
 
 class kingpinLightKeys : public kingpin_test
 {
@@ -83,19 +82,15 @@ struct luxels_t
     std::vector<uint8_t> data;
 };
 
-// bsp's lightmaps; without the lit sky faces' own when lit_sky is false
+// bsp's lightmaps, each at its face's own size; without the lit sky faces' own when lit_sky is false
 static luxels_t face_luxels(const mbsp_t &bsp, bool lit_sky = true)
 {
-    std::set<int32_t> starts{static_cast<int32_t>(bsp.dlightdata.size())};
-    for (const mface_t &face : bsp.dfaces) {
-        starts.insert(face.lightofs);
-    }
+    const std::vector<std::vector<uint8_t>> lightmaps = KingpinFaceLightmaps(bsp);
     constexpr int sky_light = Q2_SURF_SKY | Q2_SURF_LIGHT;
     luxels_t luxels;
-    for (const mface_t &face : bsp.dfaces) {
-        if (face.lightofs >= 0 && (lit_sky || (Face_Texinfo(&bsp, &face)->flags.native_q2 & sky_light) != sky_light)) {
-            luxels.data.insert(luxels.data.end(), bsp.dlightdata.begin() + face.lightofs,
-                bsp.dlightdata.begin() + *starts.upper_bound(face.lightofs));
+    for (size_t i = 0; i < bsp.dfaces.size(); i++) {
+        if (lit_sky || (Face_Texinfo(&bsp, &bsp.dfaces[i])->flags.native_q2 & sky_light) != sky_light) {
+            luxels.data.insert(luxels.data.end(), lightmaps[i].begin(), lightmaps[i].end());
         }
     }
     return luxels;

@@ -19,6 +19,8 @@
 
 #include <common/entdata.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib> // atoi()
 
 #include <common/bsputils.hh>
@@ -56,7 +58,9 @@ double entdict_t::get_float(std::string_view key) const
         return 0;
     }
 
-    return atof(s.data());
+    const double value = atof(s.data());
+    // a number that is not finite reads as an empty value
+    return std::isfinite(value) ? value : 0;
 }
 
 int32_t entdict_t::get_int(std::string_view key) const
@@ -80,7 +84,13 @@ int32_t entdict_t::get_vector(std::string_view key, qvec3f &vec) const
     }
 
     vec = {};
-    return sscanf(value.data(), "%f %f %f", &vec[0], &vec[1], &vec[2]);
+    const int32_t count = sscanf(value.data(), "%f %f %f", &vec[0], &vec[1], &vec[2]);
+    // a number that is not finite reads as an empty value
+    if (!std::all_of(vec.begin(), vec.end(), [](float v) { return std::isfinite(v); })) {
+        vec = {};
+        return 0;
+    }
+    return count;
 }
 
 qvec3f entdict_t::get_vec3f(std::string_view key) const

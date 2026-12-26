@@ -189,10 +189,11 @@ qvec3b hue(const qvec3f &colour)
     return scaled;
 }
 
-// light's .bsp at bsp_path given kingpin::flat_lightmaps, written again only when a face got one; the count is
-// appended to light's log, log_path as logging::init takes it. Its checks and load are settle_format's, which follows,
-// and a file that would grow past what settle_format reads is left as light wrote it, with a warning.
-void write_flat_lightmaps(const fs::path &bsp_path, const fs::path &log_path)
+// light's .bsp at bsp_path given kingpin::flat_lightmaps and then kingpin::append_lighting_margin, written again when
+// either changed it; the flat count, when a face got one, is appended to light's log, log_path as logging::init takes
+// it. Its checks and load are settle_format's, which follows, and a file that would grow past what settle_format reads
+// is left as light wrote it, with a warning.
+void write_lighting_additions(const fs::path &bsp_path, const fs::path &log_path)
 {
     kingpin::check_bsp_file(bsp_path);
     fs::path path = bsp_path;
@@ -202,28 +203,37 @@ void write_flat_lightmaps(const fs::path &bsp_path, const fs::path &log_path)
     mbsp_t &bsp = std::get<mbsp_t>(bspdata.bsp);
     const size_t lighting = bsp.dlightdata.size();
     const size_t count = kingpin::flat_lightmaps(bsp);
-    if (count == 0) {
+    if (!kingpin::append_lighting_margin(bsp) && count == 0) {
         return;
     }
-    // light closed its log: what is done is appended to it
-    light_options.logappend.set_value(true, settings::source::COMMANDLINE);
-    logging::init(log_path, light_options);
-    // the file grows by the lightmaps and at most 3 bytes of the lump's padding
+    // the file grows by the lightmaps, the margin and at most 3 bytes of the lump's padding
     std::error_code error;
     const uintmax_t size = fs::file_size(bsp_path, error);
-    if (error || size + (bsp.dlightdata.size() - lighting) + 3 > uintmax_t(INT32_MAX)) {
-        logging::print(
-            "WARNING: {} faces with texture axes light cannot use keep no lightmap: the file would pass {} bytes\n",
-            count, INT32_MAX);
+    const bool fits = !error && size + (bsp.dlightdata.size() - lighting) + 3 <= uintmax_t(INT32_MAX);
+    // light closed its log: a line to say is appended to it
+    const bool says = count != 0 || !fits;
+    if (says) {
+        light_options.logappend.set_value(true, settings::source::COMMANDLINE);
+        logging::init(log_path, light_options);
+    }
+    if (!fits) {
+        const std::string flat =
+            count == 0 ? std::string()
+                       : fmt::format("{} faces with texture axes light cannot use keep no lightmap and ", count);
+        logging::print("WARNING: {}the lighting keeps no margin: the file would pass {} bytes\n", flat, INT32_MAX);
     } else {
         // the lightmaps and their offsets fit the format the file was loaded from
         Q_assert(ConvertBSPFormat(&bspdata, bspdata.loadversion));
         WriteBSPFile(bsp_path, &bspdata);
-        logging::print(
-            "{} faces with texture axes light cannot use have a flat lightmap in the tone of the lit faces beside them\n",
-            count);
+        if (count != 0) {
+            logging::print("{} faces with texture axes light cannot use have a flat lightmap in the tone of the lit "
+                           "faces beside them\n",
+                count);
+        }
     }
-    logging::close();
+    if (says) {
+        logging::close();
+    }
 }
 } // namespace
 
@@ -270,10 +280,10 @@ int kpc_light_main(const std::vector<std::string> &args)
         const fs::path log =
             fs::path(source).replace_filename(source.stem().string() + "-light").replace_extension("log");
         if (!light_options.onlyents.value()) {
-            write_flat_lightmaps(bsp, log);
+            write_lighting_additions(bsp, log);
         }
-        // the entity text light rewrites and the flat lightmaps can grow the file: an IBSP file no longer open to
-        // Kingpin 1.21 becomes QBSP
+        // the entity text light rewrites, the flat lightmaps and the lighting's margin can grow the file: an IBSP file
+        // no longer open to Kingpin 1.21 becomes QBSP
         kingpin::settle_format(bsp, !ibsp.value(), log, light_options);
     }
     return result;

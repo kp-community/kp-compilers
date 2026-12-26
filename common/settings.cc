@@ -410,7 +410,7 @@ bool setting_vec3::parse(const std::string &setting_name, parser_base_t &parser,
         }
 
         try {
-            vec[i] = std::stod(parser.token);
+            vec[i] = parse_number<float>(parser.token, source);
         } catch (std::exception &) {
             return false;
         }
@@ -452,7 +452,7 @@ bool setting_light::parse(const std::string &setting_name, parser_base_t &parser
         }
 
         try {
-            vec[i] = std::stod(parser.token);
+            vec[i] = parse_number<float>(parser.token, source);
         } catch (std::exception &) {
             return false;
         }
@@ -512,7 +512,7 @@ bool setting_mangle::parse(const std::string &setting_name, parser_base_t &parse
         }
 
         try {
-            vec[i] = std::stod(parser.token);
+            vec[i] = parse_number<float>(parser.token, source);
         } catch (std::exception &) {
             break;
         }

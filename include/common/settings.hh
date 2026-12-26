@@ -250,6 +250,18 @@ class can_omit_argument_tag
 {
 };
 
+// std::stod of token as a T; from the map, a number that is not finite in T (nan, inf, or past T's range) is
+// refused as text is (std::invalid_argument)
+template<typename T>
+T parse_number(const std::string &token, source from)
+{
+    const double value = std::stod(token);
+    if (from == source::MAP && !(std::abs(value) <= std::numeric_limits<T>::max())) {
+        throw std::invalid_argument(token);
+    }
+    return static_cast<T>(value);
+}
+
 template<typename T>
 class setting_numeric : public setting_value<T>
 {
@@ -310,7 +322,7 @@ public:
                 T f;
 
                 if constexpr (std::is_floating_point_v<T>) {
-                    f = std::stod(parser.token);
+                    f = parse_number<T>(parser.token, source);
                 } else {
                     f = static_cast<T>(std::stoull(parser.token));
                 }
